@@ -1,0 +1,39 @@
+---
+alwaysApply: true
+---
+
+# Before Writing useEffect
+
+Every time you are about to write a useEffect, stop and answer:
+**Is this syncing with an external system?**
+
+External systems: WebSocket, native modules and platform APIs (AppState,
+NetInfo, Keyboard, Linking, BackHandler, Dimensions listeners), third-party
+libraries, layout measurements, timers.
+
+NOT external systems: props, state, derived values, user events.
+
+## Check each case before writing the effect:
+
+1. **Transforming data?** → Compute inline (React Compiler handles it; no
+   useMemo, see `code-style.mdc` §12)
+2. **Responding to a user event?** → Put logic in the event handler
+3. **Resetting state on prop change?** → Use the key prop
+4. **Fetching data?** → RTK Query per `code-style.mdc` §10: `useLazy…Query` or
+   mutation with `unwrap()` in try/catch/finally, triggered from an event
+   handler or `useFocusEffect` (wrapped in `useCallback`, required by
+   React Navigation). If a plain useEffect is truly needed, add cleanup.
+5. **Notifying a parent?** → Call callback in the event handler
+6. **Chaining effects?** → Move cascade into one event handler
+7. **Subscribing to external store?** → useSyncExternalStore
+
+If none apply and the answer is genuinely "yes, external system,"
+then useEffect is correct.
+
+## Rules
+
+- NEVER write useEffect(() => setSomething(derived), [dep])
+- NEVER use useEffect for click/submit/change events
+- NEVER use useEffect to reset state without considering key prop
+- ALWAYS add cleanup when subscribing to external systems
+- ALWAYS name effect functions for readability

@@ -1,0 +1,17 @@
+{
+  "extends": "@react-native/typescript-config",
+  "compilerOptions": {
+    "ignoreDeprecations": "6.0",
+    "baseUrl": ".",
+    "noEmit": true,
+    "strict": true,
+    "paths": {
+      "@knitto/styles": ["../styles/src"],
+      "@knitto/styles/*": ["../styles/src/*"],
+      "@knitto/utils": ["../utils/src"],
+      "@knitto/utils/*": ["../utils/src/*"]
+    }
+  },
+  "include": ["src"],
+  "exclude": ["node_modules"]
+}

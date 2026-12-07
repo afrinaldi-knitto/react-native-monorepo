@@ -1,0 +1,54 @@
+$ tsc --noEmit
+[96m../../node_modules/@knittotextile/ota-update/src/lib/context/ota-context.tsx[0m:[93m79[0m:[93m14[0m - [91merror[0m[90m TS2304: [0mCannot find name 'btoa'.
+
+[7m79[0m   if (typeof btoa === 'function') {
+[7m  [0m [91m             ~~~~[0m
+
+[96m../../node_modules/@knittotextile/ota-update/src/lib/context/ota-context.tsx[0m:[93m80[0m:[93m12[0m - [91merror[0m[90m TS2304: [0mCannot find name 'btoa'.
+
+[7m80[0m     return btoa(binary);
+[7m  [0m [91m           ~~~~[0m
+
+[96m../../node_modules/@knittotextile/ota-update/src/lib/context/ota-context.tsx[0m:[93m82[0m:[93m10[0m - [91merror[0m[90m TS2591: [0mCannot find name 'Buffer'. Do you need to install type definitions for node? Try `npm i --save-dev @types/node` and then add 'node' to the types field in your tsconfig.
+
+[7m82[0m   return Buffer.from(bytes).toString('base64');
+[7m  [0m [91m         ~~~~~~[0m
+
+[96m../../node_modules/@knittotextile/ota-update/src/services/check-update.ts[0m:[93m20[0m:[93m5[0m - [91merror[0m[90m TS2353: [0mObject literal may only specify known properties, and 'cache' does not exist in type 'RequestInit'.
+
+[7m20[0m     cache: 'no-store',
+[7m  [0m [91m    ~~~~~[0m
+
+[96m../../node_modules/@knittotextile/ota-update/src/services/download-install-apk.ts[0m:[93m55[0m:[93m14[0m - [91merror[0m[90m TS2304: [0mCannot find name 'btoa'.
+
+[7m55[0m   if (typeof btoa === 'function') {
+[7m  [0m [91m             ~~~~[0m
+
+[96m../../node_modules/@knittotextile/ota-update/src/services/download-install-apk.ts[0m:[93m56[0m:[93m12[0m - [91merror[0m[90m TS2304: [0mCannot find name 'btoa'.
+
+[7m56[0m     return btoa(binary);
+[7m  [0m [91m           ~~~~[0m
+
+[96m../../node_modules/@knittotextile/ota-update/src/services/download-install-apk.ts[0m:[93m58[0m:[93m10[0m - [91merror[0m[90m TS2591: [0mCannot find name 'Buffer'. Do you need to install type definitions for node? Try `npm i --save-dev @types/node` and then add 'node' to the types field in your tsconfig.
+
+[7m58[0m   return Buffer.from(bytes).toString('base64');
+[7m  [0m [91m         ~~~~~~[0m
+
+[96m../../node_modules/@knittotextile/ota-update/src/services/download-install-apk.ts[0m:[93m83[0m:[93m5[0m - [91merror[0m[90m TS2353: [0mObject literal may only specify known properties, and 'cache' does not exist in type 'RequestInit'.
+
+[7m83[0m     cache: 'no-store',
+[7m  [0m [91m    ~~~~~[0m
+
+[96m../../node_modules/@knittotextile/ota-update/src/services/download-install-apk.ts[0m:[93m91[0m:[93m20[0m - [91merror[0m[90m TS2339: [0mProperty 'body' does not exist on type 'Response'.
+
+[7m91[0m   const body = res.body;
+[7m  [0m [91m                   ~~~~[0m
+
+
+Found 9 errors in 3 files.
+
+Errors  Files
+     3  ../../node_modules/@knittotextile/ota-update/src/lib/context/ota-context.tsx[90m:79[0m
+     1  ../../node_modules/@knittotextile/ota-update/src/services/check-update.ts[90m:20[0m
+     5  ../../node_modules/@knittotextile/ota-update/src/services/download-install-apk.ts[90m:55[0m
+[ELIFECYCLE] Command failed with exit code 2.

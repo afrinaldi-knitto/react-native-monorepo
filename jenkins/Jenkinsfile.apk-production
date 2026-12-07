@@ -1,0 +1,195 @@
+// Job APK production — monorepo multi-app (Android only).
+// Parameters:
+//   TAG_NAME = <slug>/vX.Y.Z-production   (opsi B)
+//   APP_NAME = warehouse-scan | timbang-kain | quality-check
+//
+// Credential ID (System → Global) — per app:
+//   github-repo-pat, github-packages-token, ota-publish-token
+//   env-production-<APP_NAME>
+//   google-services-json-<APP_NAME>
+
+pipeline {
+  agent any
+
+  parameters {
+    string(name: 'TAG_NAME', defaultValue: '', description: 'Contoh: warehouse-scan/v1.0.0-production')
+    choice(
+      name: 'APP_NAME',
+      choices: ['warehouse-scan', 'timbang-kain', 'quality-check'],
+      description: 'Slug app di apps/'
+    )
+  }
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+  }
+
+  environment {
+    CHANNEL      = 'production'
+    OTA_BASE_URL = 'http://192.168.21.22:8888'
+    REPO_URL     = 'https://github.com/knittotextile/knitto-react-native-template.git'
+    OVERWRITE    = 'false'
+  }
+
+  stages {
+    stage('Assert tag + resolve app') {
+      steps {
+        script {
+          def tag = params.TAG_NAME?.trim()
+          def app = params.APP_NAME?.trim()
+          if (!tag) {
+            error 'Parameter TAG_NAME wajib (contoh: warehouse-scan/v1.0.0-production)'
+          }
+          if (!app) {
+            error 'Parameter APP_NAME wajib'
+          }
+          def m = (tag =~ /^([a-z0-9-]+)\/v(\d+)\.(\d+)\.(\d+)-production$/)
+          if (!m.matches()) {
+            error "TAG_NAME harus format <slug>/vX.Y.Z-production, dapat: ${tag}"
+          }
+          def tagSlug = m[0][1]
+          if (tagSlug != app) {
+            error "Slug di TAG_NAME (${tagSlug}) harus sama dengan APP_NAME (${app})"
+          }
+          env.RELEASE_TAG = tag
+          env.APP_NAME = app
+          env.APP_DIR = "apps/${app}"
+          env.APK_GLOB = "${env.APP_DIR}/android/app/build/outputs/apk/production/release/*.apk"
+
+          def otaMap = [
+            'warehouse-scan': 'WarehouseScan',
+            'timbang-kain'  : 'TimbangKain',
+            'quality-check' : 'QualityCheck',
+          ]
+          env.OTA_APP_ID = otaMap[app]
+          if (!env.OTA_APP_ID) {
+            error "OTA_APP_ID belum di-map untuk APP_NAME=${app}"
+          }
+          echo "RELEASE_TAG=${tag} APP_NAME=${app} OTA_APP_ID=${env.OTA_APP_ID}"
+        }
+      }
+    }
+
+    stage('Checkout tag') {
+      steps {
+        cleanWs()
+        checkout([
+          $class: 'GitSCM',
+          branches: [[name: "refs/tags/${params.TAG_NAME}"]],
+          extensions: [
+            [$class: 'CloneOption', shallow: false, noTags: false, timeout: 20]
+          ],
+          userRemoteConfigs: [[
+            url: env.REPO_URL,
+            credentialsId: 'github-repo-pat'
+          ]]
+        ])
+      }
+    }
+
+    stage('Generate .npmrc (CI only)') {
+      steps {
+        withCredentials([string(credentialsId: 'github-packages-token', variable: 'GITHUB_PACKAGES_TOKEN')]) {
+          bat '''
+            @echo off
+            echo @knittotextile:registry=https://npm.pkg.github.com> .npmrc
+            echo //npm.pkg.github.com/:_authToken=%GITHUB_PACKAGES_TOKEN%>> .npmrc
+            echo .npmrc generated at repo root
+          '''
+        }
+      }
+    }
+
+    stage('Write env + google-services (per app)') {
+      steps {
+        script {
+          def envCred = "env-production-${env.APP_NAME}"
+          def gsCred = "google-services-json-${env.APP_NAME}"
+          withCredentials([
+            file(credentialsId: envCred, variable: 'ENV_PROD_FILE'),
+            file(credentialsId: gsCred, variable: 'GOOGLE_SERVICES_FILE')
+          ]) {
+            bat """
+              @echo off
+              if not exist "${env.APP_DIR}\\android\\app" mkdir "${env.APP_DIR}\\android\\app"
+              copy /Y "%ENV_PROD_FILE%" "${env.APP_DIR}\\.env.production"
+              copy /Y "%ENV_PROD_FILE%" "${env.APP_DIR}\\.env"
+              copy /Y "%GOOGLE_SERVICES_FILE%" "${env.APP_DIR}\\android\\app\\google-services.json"
+              echo secrets written under ${env.APP_DIR}
+            """
+          }
+        }
+      }
+    }
+
+    stage('Install JS deps') {
+      steps {
+        withCredentials([string(credentialsId: 'github-packages-token', variable: 'GITHUB_PACKAGES_TOKEN')]) {
+          bat 'corepack enable && pnpm install --frozen-lockfile'
+        }
+      }
+    }
+
+    stage('Build APK') {
+      steps {
+        bat """
+          @echo off
+          set ENVFILE=.env.production
+          cd ${env.APP_DIR}\\android
+          call gradlew.bat assembleProductionRelease --no-daemon
+        """
+      }
+    }
+
+    stage('Upload to OTA / Synology') {
+      steps {
+        withCredentials([string(credentialsId: 'ota-publish-token', variable: 'OTA_PUBLISH_TOKEN')]) {
+          powershell '''
+            $ErrorActionPreference = "Stop"
+            $apk = Get-ChildItem -Path $env:APK_GLOB -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $apk) {
+              throw "APK tidak ditemukan untuk glob: $($env:APK_GLOB)"
+            }
+            Write-Host "Uploading $($apk.FullName)"
+            $url = "$($env:OTA_BASE_URL.TrimEnd('/'))/v1/admin/apps/$($env:OTA_APP_ID)/apk-share/upload"
+            $curlArgs = @(
+              '-sS', '-f', '-X', 'POST',
+              '-H', "Authorization: Bearer $($env:OTA_PUBLISH_TOKEN)",
+              '-F', "channel=$($env:CHANNEL)",
+              '-F', "apk=@$($apk.FullName);type=application/vnd.android.package-archive"
+            )
+            if ($env:OVERWRITE -eq "true" -or $env:OVERWRITE -eq "1") {
+              $curlArgs += @('-F', 'overwrite=true')
+            }
+            $curlArgs += $url
+            $resp = & curl.exe @curlArgs
+            if ($LASTEXITCODE -ne 0) { throw "curl upload gagal (exit $LASTEXITCODE)" }
+            Write-Host $resp
+            Write-Host "Upload sukses."
+          '''
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      bat '''
+        @echo off
+        if exist .npmrc del /f /q .npmrc
+        if exist "%APP_DIR%\\.env" del /f /q "%APP_DIR%\\.env"
+        if exist "%APP_DIR%\\.env.production" del /f /q "%APP_DIR%\\.env.production"
+        if exist "%APP_DIR%\\android\\app\\google-services.json" del /f /q "%APP_DIR%\\android\\app\\google-services.json"
+      '''
+      cleanWs(deleteDirs: true, disableDeferredWipeout: true)
+    }
+    success {
+      echo "Selesai: tag ${env.RELEASE_TAG} app ${env.APP_NAME} → OTA ${env.OTA_APP_ID}/${env.CHANNEL}"
+    }
+    failure {
+      echo 'Build gagal. Cek log stage (tag slug, credential per-app, path apps/<slug>/android).'
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@knitto/rn-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@12.3.4",
+  "scripts": {
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "check:upgrade": "pnpm typecheck && pnpm lint",
+    "sync:agents": "node scripts/sync-agents.mjs",
+    "check:agents": "node scripts/sync-agents.mjs --check",
+    "new-app": "node scripts/new-app.mjs",
+    "dev:warehouse-scan": "pnpm --filter @knitto/warehouse-scan dev",
+    "dev:timbang-kain": "pnpm --filter @knitto/timbang-kain dev",
+    "dev:quality-check": "pnpm --filter @knitto/quality-check dev",
+    "start:warehouse-scan": "pnpm --filter @knitto/warehouse-scan start",
+    "start:timbang-kain": "pnpm --filter @knitto/timbang-kain start",
+    "start:quality-check": "pnpm --filter @knitto/quality-check start"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.4",
+    "typescript": "6.0.3"
+  },
+  "engines": {
+    "node": ">=22.11.0"
+  }
+}

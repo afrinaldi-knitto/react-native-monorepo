@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Warehouse Scan</string>
+    <string moduleConfig="true" name="CodePushDeploymentKey">aKZWrmpVh_4JQUAjx-U44NcMOX6l4kH7dUcTNe</string>
+    <string moduleConfig="true" name="CodePushServerUrl">https://apps.deploypulse.io</string>
+</resources>

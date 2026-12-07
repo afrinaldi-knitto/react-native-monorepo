@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  DeployPulse/CodePush membaca resource ini lewat getIdentifier() (berdasarkan nama),
+  sehingga resource shrinker menganggapnya tidak terpakai dan menghapusnya.
+  Tanpa ini unduhan update gagal: "Error in getting binary resources modified time".
+  File terpisah dari keep.xml agar tidak tertimpa saat keep.xml diubah/di-generate ulang.
+-->
+<resources
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@string/CODE_PUSH_APK_BUILD_TIME,@string/CodePushDeploymentKey,@string/CodePushServerUrl,@string/CodePushPublicKey" />
+

@@ -1,0 +1,53 @@
+---
+alwaysApply: true
+---
+
+# Agent workflow: discover Skills & MCP before coding
+
+This rule runs **before** any code is written and before `code-style.mdc` is applied. Its job is discovery: find out what Skills and MCP tools are available for the current task, so the coding decisions that follow are made with full context — not because a Skill or MCP is always needed, but because skipping this check is how obvious shortcuts get missed.
+
+This replaces the general "pre-flight analysis" line in `code-style.mdc`'s intro — that file now points here for the full process instead of restating it.
+
+## Step 1 — Understand the task
+
+Read the task/request fully. Identify: what feature/screen is affected, what related files already exist, what the expected input/output shape is.
+
+## Step 2 — Check available Skills (`.cursor/skills` and/or `.agents/skills`)
+
+List the contents of `.cursor/skills` (Cursor) and `.agents/skills` (Antigravity), whichever exist in this project. For each skill folder found, check whether its purpose matches the current task (naming and description of the skill folder is usually enough to judge relevance — open the skill's instructions if the name is ambiguous).
+
+- If one or more Skills match → use them as the primary approach for that part of the task.
+- If none match → note that explicitly (see checklist below) and proceed without one. Do not silently skip this step.
+
+## Step 3 — Check available MCP (`.cursor/mcp.json` and/or `.agents/mcp_config.json`)
+
+Read `.cursor/mcp.json` (Cursor) and/or `.agents/mcp_config.json` (Antigravity), whichever exist, to see which MCP servers/tools are currently configured and available.
+
+- If a configured MCP tool is relevant (for example: fetching data, querying a service, reading design files) → prefer it over guessing, re-implementing, or hardcoding equivalent logic manually.
+- If none are relevant → note that explicitly and proceed without one.
+
+## Step 4 — Write a short checklist before touching code
+
+Before writing or editing any file, output a short summary in this shape:
+
+```
+Skill relevan   : <nama skill, atau "tidak ada yang relevan">
+MCP relevan     : <nama MCP tool, atau "tidak ada yang relevan">
+Subagent        : planner ✓|✗ · verifier ✓|✗ · security-reviewer ✓|✗ (alasan singkat)
+Pendekatan      : <1 baris ringkas keputusan berdasarkan hasil cek di atas>
+```
+
+Decide the `Subagent` line using the routing table in `AGENTS.md` ("Subagent routing"): mark ✓ only when the task matches that subagent's criteria, and ✗ otherwise. If `planner` is ✓, delegate to it right after this checklist and before the first code change; the `Pendekatan` line can summarize its plan.
+
+This checklist must appear **once per task**, right before the first code change — not repeated per file, and not skipped even when the answer is "tidak ada yang relevan" for both.
+
+## Step 5 — Proceed with coding
+
+Only after Steps 1-4, continue with the task following `code-style.mdc` for all naming, structure, and pattern conventions. After coding, run the subagents marked ✓ (`verifier`, `security-reviewer`) per the flow in `AGENTS.md`, including its fix-loop limit, before reporting the task as done.
+
+## Rules of precedence
+
+- This file governs **process/order** (what to check, in what sequence, before writing code).
+- `AGENTS.md` governs **when and how to delegate to subagents** (criteria, flow, fix-loop limit). Subagents follow `code-style.mdc` for code conventions.
+- `code-style.mdc` governs **code conventions** (naming, folder structure, patterns) once coding actually starts.
+- If a Skill's own instructions conflict with `code-style.mdc` on a code-level convention (naming, folder structure, etc.), `code-style.mdc` wins — Skills provide domain capability/process, not license to bypass project code conventions.

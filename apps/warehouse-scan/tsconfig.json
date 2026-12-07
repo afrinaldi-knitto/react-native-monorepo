@@ -1,0 +1,18 @@
+{
+  "extends": "@react-native/typescript-config",
+  "compilerOptions": {
+    "ignoreDeprecations": "6.0",
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@knitto/ui": ["../../packages/ui/src"],
+      "@knitto/ui/*": ["../../packages/ui/src/*"],
+      "@knitto/styles": ["../../packages/styles/src"],
+      "@knitto/styles/*": ["../../packages/styles/src/*"],
+      "@knitto/utils": ["../../packages/utils/src"],
+      "@knitto/utils/*": ["../../packages/utils/src/*"]
+    }
+  },
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["**/node_modules", "**/Pods"]
+}

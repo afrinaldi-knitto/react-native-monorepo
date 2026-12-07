@@ -1,0 +1,7 @@
+{
+  "react-native": {
+    "messaging_android_notification_channel_id": "default-channel-id",
+    "messaging_installation_id_enabled": true,
+    "crashlytics_debug_enabled": true
+  }
+}

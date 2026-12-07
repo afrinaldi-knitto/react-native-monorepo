@@ -1,0 +1,911 @@
+---
+alwaysApply: true
+---
+
+# Project code style guide
+
+This document describes coding conventions so the codebase stays consistent, reviewable, and does not turn into spaghetti. It applies to the **whole project**, with many examples referencing the **screen** pattern (for example a `login` or `antrian-planning` module).
+
+Before starting a task, follow the pre-flight process in `agent-workflow.mdc` first (check available Skills and MCP, understand related files, API shapes, navigation, and edge cases). This document takes over once actual coding begins.
+
+**Golden rule — check before creating new:** before adding a new file to `lib/variables`, `lib/utils`, `lib/hooks`, `lib/context`, or a new global type namespace, search the codebase for an existing group/file that already fits. Prefer extending an existing, well-named group file over creating a near-duplicate. This rule is referenced by name ("check before creating new") throughout this document instead of being repeated in every section.
+
+## Table of contents
+
+1. [Package manager: pnpm](#1-package-manager-pnpm)
+2. [File and folder names: kebab-case](#2-file-and-folder-names-kebab-case)
+3. [Screen naming: suffix Screen](#3-screen-naming-suffix-screen)
+4. [Screens, screen-only views, and custom hooks: arrow function expressions](#4-screens-screen-only-views-and-custom-hooks-arrow-function-expressions)
+5. [Logic functions: prefer arrow functions](#5-logic-functions-prefer-arrow-functions)
+6. [Custom hooks and pure utilities: camelCase](#6-custom-hooks-and-pure-utilities-camelcase)
+7. [Strict TypeScript: stay typed](#7-strict-typescript-stay-typed)
+8. [Domain types: `types/[feature].d.ts`](#section-8)
+9. [Styling: screen vs component](#9-styling-screen-vs-component)
+10. [API: RTK Query + error handling](#10-api-rtk-query--error-handling)
+11. [Global state: Redux slices](#11-global-state-redux-slices)
+12. [React Compiler: no manual memoization](#12-react-compiler-no-manual-memoization)
+13. [Recycled lists: FlashList, not FlatList](#13-recycled-lists-flashlist-not-flatlist)
+14. [UI: prefer design-system components](#14-ui-prefer-design-system-components)
+15. [Constants & dummy data: `lib/variables`](#15-constants--dummy-data-libvariables)
+16. [Feature-specific helper functions: inside the hook file](#16-feature-specific-helper-functions-inside-the-hook-file)
+17. [Global reusable utilities: `lib/utils`](#17-global-reusable-utilities-libutils)
+18. [Global reusable hooks: `lib/hooks`](#18-global-reusable-hooks-libhooks)
+19. [Global context: `lib/context`](#19-global-context-libcontext)
+20. [Navigation: colocated types per navigator](#20-navigation-colocated-types-per-navigator)
+21. [Screen / feature folder structure (canonical)](#21-screen--feature-folder-structure-canonical)
+22. [Quick reference](#quick-reference-login-style-module)
+
+---
+
+## 1. Package manager: pnpm
+
+This project uses **pnpm** as its package manager. Use pnpm for installs, scripts, and adding dependencies so lockfiles and hoisting stay aligned with the team setup.
+
+**Do**
+
+- `pnpm install`
+- `pnpm add <package>` / `pnpm add -D <package>`
+- `pnpm run <script>` (or `pnpm <script>` when defined in `package.json`)
+
+**Avoid**
+
+- Mixing `npm install` / `yarn add` on the same workspace unless you are intentionally migrating and updating lockfiles with team agreement.
+
+## 2. File and folder names: `kebab-case`
+
+Use lowercase words separated by hyphens.
+
+| Avoid                                | Prefer                                                                  |
+| ------------------------------------ | ----------------------------------------------------------------------- |
+| `LoginScreen.tsx` as the folder name | `login` (folder) with `index.tsx` inside                                |
+| `useLogin.ts`                        | `use-login.ts` (when following the per-screen `hooks/` pattern)         |
+| `LoginApi.d.ts`                      | `login.d.ts` (see Section 8 for why the domain type file keeps `.d.ts`) |
+
+**Note:** React **component names** in code remain PascalCase (`LoginScreen`). Only **files** and **folders** on disk use `kebab-case`.
+
+## 3. Screen naming: suffix `Screen`
+
+Route-level / main page components must be named `…Screen`.
+
+```tsx
+// Good
+const LoginScreen = () => {
+  /* ... */
+};
+export default LoginScreen;
+
+// Avoid
+const Login = () => {
+  /* ... */
+};
+```
+
+## 4. Screens, screen-only views, and custom hooks: arrow function expressions
+
+For **screens**, **components used only on one screen**, and **custom hooks**, use `const Name = () => {}` / `const useName = () => {}`, not `function Name() {}`.
+
+```tsx
+// Good — screen
+const LoginScreen = () => {
+  return <SafeAreaView>{/* ... */}</SafeAreaView>;
+};
+
+// Good — hook
+export const useLogin = () => {
+  const [x, setX] = useState('');
+  return {state: {x}, func: {setX}};
+};
+
+// Discouraged for screens/hooks
+function LoginScreen() {
+  return null;
+}
+```
+
+## 5. Logic functions: prefer arrow functions
+
+Handlers, module-local helpers, and closures: prefer **arrow functions**. Use a **function declaration** only when it is impractical otherwise (for example intentional hoisting or tooling constraints).
+
+```ts
+// Preferred
+const handleLogin = async () => {
+  /* ... */
+};
+
+const navigateToMain = () => {
+  /* ... */
+};
+```
+
+## 6. Custom hooks and pure utilities: `camelCase`
+
+Hooks start with `use` (`useLogin`). Pure helpers use a verb or clear phrase (`showToast`, `calculateRowHeight`).
+
+> Where a given helper function should physically **live** (module-private in a hook file vs. `lib/utils` vs. `lib/hooks`) is covered in [Section 16](#16-feature-specific-helper-functions-inside-the-hook-file), [Section 17](#17-global-reusable-utilities-libutils), and [Section 18](#18-global-reusable-hooks-libhooks). This section only covers naming.
+
+```ts
+// Good
+export const useLogin = () => {
+  /* ... */
+};
+export const showToast = (message: string) => {
+  /* ... */
+};
+```
+
+Keep filenames consistent: a hook file is often named `use-login.ts` (kebab-case) while the **exported** hook identifier stays **camelCase** (`useLogin`).
+
+**`useRef` placement:** when a hook or screen uses **`useRef`**, put **every `useRef` call at the top** of that hook or component—**before** `useState`, lazy queries, navigation hooks, or handlers—so refs are easy to scan and the mental model matches "stable instance first, then reactive state."
+
+```ts
+import type {TextInput} from 'react-native';
+
+export const useExample = () => {
+  const inputRef = useRef<TextInput>(null);
+  const [value, setValue] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  /* ... */
+};
+```
+
+**Hook return shape:** custom hooks should return a single object with two keys, **`state`** and **`func`**, so screens get a predictable contract and tree-shaking-friendly grouping.
+
+```ts
+export const useExample = () => {
+  const [value, setValue] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+
+  const submit = async () => {
+    /* ... */
+  };
+
+  return {
+    state: {
+      value,
+      isLoading,
+    },
+    func: {
+      setValue,
+      submit,
+    },
+  };
+};
+```
+
+```tsx
+// In the screen
+const ExampleScreen = () => {
+  const {state, func} = useExample();
+  /* ... */
+};
+```
+
+## 7. Strict TypeScript: stay typed
+
+Parameters, return types, props, Redux state, API payloads, and list data should all be typed. Avoid `any` unless unavoidable, with a short comment explaining why.
+
+Example RTK Query mutation with types imported from the domain's `.d.ts` file (see Section 8 for why the `.d.ts` extension is kept even though the file uses `export`):
+
+```ts
+import type {PayloadLogin, Login} from '@/types/login';
+
+login: build.mutation<ApiResponse<Login>, PayloadLogin>({
+  query: payload => ({url: '/login', method: 'POST', body: payload}),
+}),
+```
+
+**Component props:** keep prop types **colocated** in the same file as the component (`type Props = {...}` above the component). Do **not** move component prop types into a global types folder — only **API / feature domain types** go global (see Section 8). **Navigation param types** are the one exception and follow their own rule (see Section 20).
+
+<a id="section-8"></a>
+
+## 8. Domain types: `types/[feature].d.ts`
+
+Put **API and feature-related types** for a domain in **one** file named after the feature: **`types/{domain}.d.ts`** (for example `types/login.d.ts`, `types/order.d.ts`).
+
+**Why `.d.ts` despite using `export`:** every type/interface in this file **must** use `export` — this is a normal module, not an ambient/global declaration file. The `.d.ts` extension is kept on purpose as a **naming signal**: it lets the type file and the same-domain RTK Query API file share the same base name without colliding (`types/login.d.ts` vs `login.ts` for the API module in Section 10). Do **not** use `declare namespace` or leave anything un-exported in these files.
+
+```ts
+// types/login.d.ts
+export type PayloadLogin = {username: string; password: string};
+export type Login = {token: string; refreshToken: string};
+```
+
+```ts
+// login.ts — RTK Query API module, same domain name, no collision because of the .d.ts suffix
+import type {PayloadLogin, Login} from '@/types/login';
+
+login: build.mutation<ApiResponse<Login>, PayloadLogin>({
+  query: payload => ({url: '/login', method: 'POST', body: payload}),
+}),
+```
+
+Always import with **`import type {...}`**, never a bare `import {...}`, to keep type-only imports explicit.
+
+### 8.1 No Hungarian notation
+
+Never prefix a type or interface with `I` (or `T`). Name the thing by what it represents, not by what TypeScript construct it is — this follows modern TypeScript convention.
+
+```ts
+// Avoid
+interface IOrder {
+  /* ... */
+}
+
+// Prefer
+interface Order {
+  /* ... */
+}
+```
+
+### 8.2 No `Response` suffix
+
+API responses are wrapped by a separate generic response wrapper maintained outside this document (for example `ApiResponse<T>`). Because that wrapper already communicates "this came from the API," domain types must **not** repeat that with a `Response` suffix.
+
+```ts
+// Avoid
+export type OrderResponse = {id: string; status: string};
+
+// Prefer
+export type Order = {id: string; status: string};
+```
+
+### 8.3 No `List` suffix — ever
+
+Never add `List` to a type name to represent "this is an array." TypeScript's array notation (`T[]`) already says that unambiguously at the point of use. This applies everywhere — props, function signatures, local variables — not only API responses.
+
+```ts
+// Avoid
+export type OrderList = Order[];
+type Props = {orders: OrderList};
+
+// Prefer
+type Props = {orders: Order[]};
+```
+
+This does **not** forbid a domain from having multiple named variants (see 8.4) — it only forbids using `List` as a naming device for arrays.
+
+### 8.4 Entity / response shape naming — plain, variant-friendly
+
+Name the shape after what it represents, with no suffix indicating "this is an API result." A domain may have more than one named variant when the underlying data genuinely differs.
+
+```ts
+export type Order = {id: string; status: string; total: number};
+export type OrderDetail = Order & {
+  items: {productId: string; qty: number}[];
+  shippingAddress: string;
+};
+export type OrderHistory = {
+  id: string;
+  changedAt: string;
+  fromStatus: string;
+  toStatus: string;
+};
+```
+
+**When a new variant is justified:** create a new named variant only when its fields genuinely differ from an existing variant for a real business reason (a different endpoint returning materially different data) — **not** merely because it's a subset or superset of an existing shape by a field or two, and not as a default habit per endpoint. Before adding one, check whether an existing variant (possibly combined with `Pick` / `Omit` / `&`) already covers the need. This exists to stop a domain from accumulating many near-duplicate shapes over time — it is the "check before creating new" principle applied specifically to entity variants.
+
+**Action-based domains** (a process rather than a resource — `Login`, `RefreshToken`, `Logout`) don't get an invented "entity" name; the result type keeps the plain action name itself, as in the `Login` example above.
+
+### 8.5 Payload / Params — role-first naming
+
+Request bodies and query/path params are named **role first, entity second**: `Payload{Entity/Variant}`, `Params{Entity/Variant}`. This is a deliberate exception to the entity-first direction used for response/entity shapes in 8.4 — it keeps multi-variant unions easy to scan and matches how these types are usually searched for (by role, across domains).
+
+```ts
+export type ParamsOrderDetail = {orderId: string};
+
+interface PayloadOrderScan {
+  barcode: string;
+}
+
+interface PayloadOrderManual extends PayloadOrderScan {
+  verificationCode: string;
+}
+```
+
+### 8.6 Literal unions — entity/qualifier-first naming
+
+Literal union types follow the same entity-first direction as 8.4, **not** the role-first direction used for Payload/Params — this avoids visual confusion with `Payload{Entity}` names.
+
+```ts
+// Avoid — reads too similarly to PayloadMethodScan
+type MethodScan = 'MANUAL' | 'SCAN';
+
+// Prefer
+export type ScanMethod = 'MANUAL' | 'SCAN';
+```
+
+### 8.7 `type` vs `interface`
+
+```
+type       → literal unions ('MANUAL' | 'SCAN'), primitive aliases,
+             unions combining multiple shapes (Payload/entity variants),
+             and the default choice for everything not listed under `interface`
+
+interface  → object shapes — particularly when a genuine "variant of"
+             relationship exists (Payload variants that truly extend
+             another variant, entity shapes, reusable generic wrappers)
+```
+
+`extends` on an `interface` is used **only** when there is a real, business-meaningful "is a variant of" relationship (a manual scan payload = a scan payload + one extra field). It is **not** used just because two shapes happen to look similar.
+
+Combining `interface`-declared shapes into a union at the point of use is valid and expected — the restriction is only that an `interface` cannot itself be _declared_ as a union; it can still be _combined_ into one elsewhere:
+
+```ts
+// Valid: two interfaces combined into a union at the call site
+build.mutation<ApiResponse<Order>, PayloadOrderScan | PayloadOrderManual>({
+  query: payload => ({url: '/order/scan', method: 'POST', body: payload}),
+}),
+```
+
+| Avoid                                                  | Prefer                                                         |
+| ------------------------------------------------------ | -------------------------------------------------------------- |
+| `IOrder`, `OrderResponse`, `OrderList`                 | `Order`, `OrderDetail`, `Order[]`                              |
+| A new near-duplicate variant per endpoint              | Reuse an existing variant (`Pick` / `Omit` / `&`) when it fits |
+| `declare namespace` / ambient `.d.ts` for domain types | `export` everything; import with `import type`                 |
+
+Before adding a new type file or a new entity variant, **check before creating new** — search `types/` for an existing domain file or variant that already fits.
+
+**Not covered here:** navigation `ParamList` types are **not** placed in `types/*.d.ts` — see [Section 20](#20-navigation-colocated-types-per-navigator).
+
+## 9. Styling: screen vs component
+
+This project uses **`StyleSheet`**, and where styles live depends on whether the file is a **screen** (`index.tsx`) or a **component** (anything in `components/`).
+
+### 9.1 Screens (`index.tsx`): separate `style.ts`
+
+- Keep styles out of large inline TSX blobs: use a **`style.ts`** file colocated next to `index.tsx`.
+- Import as `import {styles} from './style';`.
+
+```ts
+// style.ts — preferred for screens
+import {StyleSheet} from 'react-native';
+import {colors} from '@/styles/colors';
+
+export const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: colors['white-100'],
+  },
+});
+```
+
+### 9.2 Components (`components/*.tsx`): styles stay in the same file
+
+Components in `components/` are the smallest views on a screen, so their styling is never expected to be large. **Do not** create a separate `style.ts` for them — keep `const styles = StyleSheet.create({...})` **in the same file**, placed **at the bottom**, regardless of how many keys it grows to.
+
+Standard order inside a component file:
+
+```
+imports
+→ Props type (colocated, not moved to a global types file)
+→ component
+→ const styles = StyleSheet.create({...})   ← always last
+```
+
+```tsx
+// components/user-avatar.tsx
+import {View, Image} from 'react-native';
+import {StyleSheet} from 'react-native';
+import {colors} from '@/styles/colors';
+
+type Props = {
+  uri: string;
+  size?: number;
+};
+
+export const UserAvatar = ({uri, size = 48}: Props) => {
+  return (
+    <View style={styles.container}>
+      <Image source={{uri}} style={{width: size, height: size}} />
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    borderRadius: 999,
+    overflow: 'hidden',
+    backgroundColor: colors['white-100'],
+  },
+});
+```
+
+**Both cases:** prefer shared color tokens from your theme module (for example a `colors` map); avoid scattering raw hex (except transparency / `#00000000` when that is intentional).
+
+```ts
+// Less aligned with the color guideline
+backgroundColor: '#ffffff',
+```
+
+## 10. API: RTK Query + error handling
+
+- One API module per domain / service (filename example: `login-api.ts`).
+- Register **reducer** and **middleware** in the Redux store setup.
+
+### GET requests: `useLazyQuery` + local state in the hook
+
+For **GET** reads triggered from a screen hook, prefer **`useLazyQuery`** from RTK Query (naming pattern: `useLazy…Query`). Inside the hook, keep **`useState`** for the **payload you render** and for **loading**, so the screen has a single place of truth (SSOT) for that data and UI state.
+
+```ts
+const [fetchItems] = useLazyItemsQuery();
+
+const [items, setItems] = useState<Item[]>([]);
+const [isLoading, setIsLoading] = useState(false);
+
+const loadItems = async () => {
+  setIsLoading(true);
+  try {
+    const data = await fetchItems().unwrap();
+    setItems(data);
+  } catch (error) {
+    console.error('Load items failed:', error);
+    showToast(/* user-safe message */);
+  } finally {
+    setIsLoading(false);
+  }
+};
+```
+
+- **Data** the UI depends on should flow from these state variables (for example `items`, `favorites`), not from ad hoc module-level variables.
+- **Errors** are handled in the **`catch`** block (message shaping, logging, user feedback), and **loading** is toggled in `try` / `finally` so the UI never stalls without feedback. This `try` / `catch` / `finally` pattern is the single standard for every fallible API call in this project — mutations, lazy queries, and one-off `unwrap()` calls alike (see the login example below).
+
+### Several GET calls in one hook
+
+If the hook triggers **more than one** API, give each response its **own** state and its **own** loading flag. When there are **multiple** loading booleans, name them with a **service prefix**: `isFavoritesLoading`, `isProfileLoading`, etc.
+
+```ts
+const [favorites, setFavorites] = useState<Favorites[]>([]);
+const [profile, setProfile] = useState<Profile | null>(null);
+const [isFavoritesLoading, setIsFavoritesLoading] = useState(false);
+const [isProfileLoading, setIsProfileLoading] = useState(false);
+```
+
+### Mutations (POST, PUT, PATCH, DELETE)
+
+Use the generated **`use…Mutation`** hook. You still typically mirror **loading** (and optional **field state**) in `useState` when the screen needs explicit control. Wrap `unwrap()` in the same `try` / `catch` / `finally` pattern:
+
+```ts
+const handleLogin = async () => {
+  setIsLoading(true);
+  try {
+    await login({title: username, body: password}).unwrap();
+    await storage.setItem(TOKEN_KEY, 'dummy_token');
+    navigateToMain();
+  } catch (err) {
+    console.error('Login failed:', err);
+    showToast(/* user-safe message */);
+  } finally {
+    setIsLoading(false);
+  }
+};
+```
+
+```ts
+// Bad — network / 4xx / 5xx not handled, no loading feedback
+await login(payload).unwrap();
+```
+
+## 11. Global state: Redux slices
+
+- Define slices with `createSlice`.
+- Export actions, selectors when needed, and the default reducer.
+- Register the reducer in the store.
+- Slice files live in **`src/redux/slices`** (global), **not** colocated inside a feature/screen folder — this stays true even for state that is conceptually "owned" by one feature.
+
+To align with Section 8, complex slice state types shared across files can live in a global domain type file (for example `export type LoadingState = {...}` in `types/loading-state.d.ts`).
+
+## 12. React Compiler: **do not** use `useCallback`, `useMemo`, `memo`, or manual memoization
+
+This project relies on the **React Compiler** to stabilize references and skip redundant work. **Manual memoization is redundant here and should not be added**—it adds noise, duplicates what the compiler already does, and can work **against** the compiler's assumptions.
+
+**Rules:**
+
+- **Do not** add **`useCallback`** for handlers, render props, or general "performance." If a snippet suggests wrapping a handler in `useCallback`, **omit it** and use a normal `const handlePress = () => { ... }` or an inline `onPress={() => ...}`.
+- **Exception — `useFocusEffect`:** when using React Navigation's **`useFocusEffect`**, **always** wrap the effect callback in **`useCallback`** with the correct dependency array. An inline callback changes identity every render and can re-run the effect on every render (including infinite fetch loops). This is required by React Navigation's API, not optional memoization.
+- **Do not** add **`useMemo`** for "performance" unless you have an exceptional, documented reason (almost never in this codebase).
+- **Do not** wrap components in **`React.memo`** / **`memo`**. Export plain function components.
+- Treat **`useMemo` / `memo` as forbidden in new code**. Treat **`useCallback` as forbidden except for `useFocusEffect`**, even if older tutorials or AI templates still emit it by default—**strip other uses out** before merge.
+
+```tsx
+// Wrong — useFocusEffect without stable callback (re-runs every render when focused)
+useFocusEffect(() => {
+  loadItems();
+});
+
+// Correct — useFocusEffect + useCallback (React Navigation best practice)
+useFocusEffect(
+  useCallback(() => {
+    loadItems();
+  }, []),
+);
+
+// Wrong for this project — do not write or paste this pattern
+const renderItem = useCallback(
+  ({item}: {item: string}) => {
+    return <Row data={item} />;
+  },
+  [deps],
+);
+
+const list = useMemo(() => data.filter(Boolean), [data]);
+
+export default memo(HomeScreen);
+```
+
+```tsx
+// Correct — plain functions; let React Compiler optimize
+const renderItem = ({item}: {item: string}) => {
+  return <Row data={item} />;
+};
+
+const list = data.filter(Boolean);
+
+const HomeScreen = () => {
+  /* ... */
+};
+export default HomeScreen;
+```
+
+## 13. Recycled lists: `FlashList`, not `FlatList`
+
+For **long or scroll-heavy item lists**, use **`FlashList`** from `@shopify/flash-list`. Do **not** use **`FlatList`** for the same use case.
+
+```tsx
+// Bad — FlatList for a large list
+import {FlatList} from 'react-native';
+
+<FlatList data={items} renderItem={renderItem} keyExtractor={keyExtractor} />;
+```
+
+```tsx
+// Good — FlashList
+import {FlashList} from '@shopify/flash-list';
+
+<FlashList
+  data={items}
+  renderItem={renderItem}
+  keyExtractor={item => item.id}
+/>;
+```
+
+**ScrollView:** avoid rendering **many** children via `ScrollView` + `.map()` for large datasets; use **`FlashList`** instead. `ScrollView` remains fine for **non-list** content (long forms, static pages) or horizontal layout patterns already used in the design system.
+
+## 14. UI: prefer design-system components
+
+Prefer wrapped **`Typography`**, **`TextInput`**, **`Button`**, and other UI exports from your design-system path (for example `@/components/ui/...`) over raw React Native text/input primitives. Common exceptions: **`View`**, **`SafeAreaView`**, **`KeyboardAvoidingView`**, and primitives not yet wrapped (for example **`Image`**).
+
+```tsx
+// Bad — RN Text on product screens
+import {Text} from 'react-native';
+
+<Text style={{fontSize: 16}}>Title</Text>;
+```
+
+```tsx
+// Good — Typography
+import Typography from '@/components/ui/typography';
+
+<Typography size="paragraph">Version : {version}</Typography>;
+```
+
+**Default props (`size`, `rounded`):** for shared UI components (**`Button`**, **`TextInput`**, and similar), **omit** `size` and **`rounded`** so the component keeps its **built-in defaults**. Those defaults are the project's current standard; when the design system changes, defaults are updated **once** in the component implementation instead of hunting per-screen overrides.
+
+**Exception — `Typography`:** you **may** set **`size`** (and other typography props) as needed for hierarchy and layout (titles, captions, dense tables, etc.). For other UI primitives, resist one-off `size` / `rounded` unless product/design explicitly asks for a deviation.
+
+```tsx
+// Preferred — Button uses default size + rounded
+<Button onPress={handleSubmit}>Save</Button>
+
+// Avoid unless spec requires it — duplicates "standard" that will move with the system
+<Button size="medium" rounded="large" onPress={handleSubmit}>Save</Button>
+
+// OK — Typography sizes follow content / layout
+<Typography size="h2">Welcome</Typography>
+<Typography size="hint">Last updated: {date}</Typography>
+```
+
+## 15. Constants & dummy data: `lib/variables`
+
+Put **runtime constants, static labels, feature flags, and dummy/mock data** in **`lib/variables`**, directly as files in that folder — **no subfolders** (no `mocks/`, no `dummy/`, no per-feature folder).
+
+**Grouping principle:** file names are **general / group-level**, never tied to one specific screen or business case. Group by domain-of-data, not by feature:
+
+```
+lib/variables/
+  key.ts          → storage keys (e.g. TOKEN_KEY)
+  label.ts        → static labels
+  flags.ts        → feature flags
+  dummy-user.ts   → all dummy data related to user (dummyUserProfile, dummyUsers, ...)
+  dummy-order.ts  → all dummy data related to order (dummyOrder, dummyOrders, ...)
+```
+
+> Naming note: this follows the same "no `List` suffix" rule as Section 8.3 — an array of dummy users is `dummyUsers`, not `dummyUserList`; `[]`/plural already says it's a collection.
+
+**Mitigating "file bloat":** a group file (like `dummy-user.ts`) is allowed to grow and hold many exports — that's expected. The safeguard is **naming discipline**, not splitting: every constant/variable name must be **specific and self-explanatory** about what it represents (`dummyUserProfile`, `dummyUserAddresses`) rather than generic (`data`, `temp`, `list1`). No file-level comment/JSDoc is required — a well-named export is enough to understand its purpose without extra documentation.
+
+```ts
+// key.ts
+export const TOKEN_KEY = 'token_key';
+```
+
+```ts
+// dummy-user.ts
+export const dummyUserProfile = {
+  id: 'u-001',
+  name: 'John Doe',
+};
+
+export const dummyUserAddresses = [
+  {id: 'a-001', label: 'Home', line1: 'Jl. Contoh No. 1'},
+];
+```
+
+```ts
+// In a hook or screen
+import {TOKEN_KEY} from '@/lib/variables/key';
+import {storage} from '@/lib/storage/async-storage';
+
+await storage.setItem(TOKEN_KEY, token);
+```
+
+**Not for:** mutable runtime state. `lib/variables` holds **static/constant** values only — state that changes during runtime still goes through Redux slices (Section 11), Context (Section 19), or local `useState`.
+
+Before adding a new file here, **check before creating new** — search for an existing group file (`dummy-user.ts`, `flags.ts`, etc.) that already fits.
+
+## 16. Feature-specific helper functions: inside the hook file
+
+A helper function that is **too specific to one feature** to be reusable elsewhere does **not** get its own utility/helper file inside that screen/feature folder. Instead, it's written as a **top-level function in the same hook file** (for example `use-login.ts`), **not exported** — module-private.
+
+```ts
+// use-login.ts
+import type {PayloadLogin} from '@/types/login';
+
+// Module-private — only used inside this hook, not exported
+const buildLoginPayload = (
+  username: string,
+  password: string,
+): PayloadLogin => {
+  return {username: username.trim(), password};
+};
+
+export const useLogin = () => {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleLogin = async () => {
+    setIsLoading(true);
+    try {
+      await login(buildLoginPayload(username, password)).unwrap();
+      navigateToMain();
+    } catch (err) {
+      console.error('Login failed:', err);
+      showToast(/* user-safe message */);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return {
+    state: {username, password, isLoading},
+    func: {setUsername, setPassword, handleLogin},
+  };
+};
+```
+
+This keeps the function colocated and testable-by-context, without spawning a `login-helpers.ts` (or similar) file that only ever has one caller.
+
+**When this graduates to `lib/utils` instead:** see the objective criteria in [Section 17](#17-global-reusable-utilities-libutils).
+
+## 17. Global reusable utilities: `lib/utils`
+
+A function belongs in **`lib/utils`** only when **both** are true:
+
+1. **No domain dependency** — it does not depend on any feature/domain type (`Login`, `Order`, `PayloadOrderScan`, etc. from `types/*.d.ts`), only on generic/primitive types (`string`, `number`, `Date`, `T[]`, and similar).
+2. **Fits a group** — it conceptually belongs to an existing group file, or clearly justifies a new group file named after a **topic**, not a specific use case.
+
+If either condition fails, keep the function where Section 16 puts it (module-private inside the feature's hook file).
+
+**Grouping principle (same as `lib/variables`):** name files by **general topic**, not by one specific transformation. Prefer one file with several related functions over many single-function files:
+
+```
+lib/utils/
+  date-format.ts        → formatToDisplayDate, formatToApiDate, formatToRelativeTime, ...
+  date-diff.ts           → getDaysBetween, isSameDay, ...
+  currency-format.ts     → formatToRupiah, formatToCompactNumber, ...
+  toast.ts               → showToast, showErrorToast, ...
+  calculate-row-height.ts
+  dayjs-setup.ts
+```
+
+```ts
+// Bad — one file per narrow transformation
+change - yyyy - dd - mm - to - yyyy.ts;
+
+// Good — grouped by topic, many related functions inside
+date - format.ts;
+```
+
+**Mitigating "file bloat":** exactly like `lib/variables` (Section 15) — a group file may hold many functions. The safeguard is **naming discipline**: every function name must be **specific and self-explanatory** about exactly what it does (`formatToDisplayDate`, not `format` or `formatDate2`). No file-level scope comment is required.
+
+**Export rule:** always use **named exports**, never a default export — since one file can contain many functions, named exports keep imports explicit and preserve tree-shaking.
+
+```ts
+// date-format.ts
+export const formatToDisplayDate = (date: Date) => {
+  /* ... */
+};
+export const formatToApiDate = (date: Date) => {
+  /* ... */
+};
+```
+
+```ts
+import {formatToDisplayDate, formatToApiDate} from '@/lib/utils/date-format';
+```
+
+Keep **business rules** (login orchestration, checkout steps, feature-specific validation) out of `lib/utils` — those stay in hooks, screens, or domain modules.
+
+Before adding a new file here, **check before creating new** — search for an existing group file that already covers the topic.
+
+## 18. Global reusable hooks: `lib/hooks`
+
+`lib/hooks` is **only** for hooks that are:
+
+- **Generic / behavior-or-UI based**, and
+- **Domain-independent** — no dependency on any feature/business type or API namespace.
+
+Examples that belong here: `use-debounce.ts` (`useDebounce`), `use-keyboard-height.ts` (`useKeyboardHeight`), `use-app-state.ts` (`useAppState`).
+
+A hook that touches business/domain logic (needs a domain type like `Login` or `Order` from `types/*.d.ts`, encodes checkout rules, etc.) does **not** move to `lib/hooks` even if it ends up used by more than one feature — it stays inside that feature's `hooks/` folder. If the same business hook is genuinely needed across multiple features, treat that as a signal to discuss a dedicated domain module — not an automatic move to `lib/hooks`.
+
+```ts
+// lib/hooks/use-debounce.ts
+export const useDebounce = <T>(value: T, delayMs: number): T => {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timeout);
+  }, [value, delayMs]);
+
+  return debounced;
+};
+```
+
+Before adding a new hook here, **check before creating new** — search `lib/hooks` first.
+
+## 19. Global context: `lib/context`
+
+Context that needs to be shared across features lives in **`lib/context`**, **not** inside a screen or feature folder.
+
+**One file per context**, containing the Context definition, its Provider, and the consumer hook together:
+
+```ts
+// lib/context/theme-context.tsx
+import {createContext, useContext, useState, type ReactNode} from 'react';
+
+type ThemeContextValue = {
+  isDark: boolean;
+  toggleTheme: () => void;
+};
+
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+export const ThemeProvider = ({children}: {children: ReactNode}) => {
+  const [isDark, setIsDark] = useState(false);
+
+  const toggleTheme = () => setIsDark(prev => !prev);
+
+  return (
+    <ThemeContext.Provider value={{isDark, toggleTheme}}>
+      {children}
+    </ThemeContext.Provider>
+  );
+};
+
+export const useTheme = () => {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) {
+    throw new Error('useTheme must be used within ThemeProvider');
+  }
+  return ctx;
+};
+```
+
+**Composition:** all Providers are composed together in one place (for example `app/providers.tsx`) that wraps the root `App` component, so the overall wiring stays visible in one spot instead of scattered across the tree.
+
+## 20. Navigation: colocated types per navigator
+
+Navigation `ParamList` types are **not** placed in a global `types/navigation.d.ts`. Instead, each navigator file defines and exports its **own** param list type, colocated in the same file as the navigator implementation:
+
+```
+navigation/
+  root-navigation.tsx     → RootStackParamList + RootNavigator
+  main-navigation.tsx     → MainTabParamList + MainNavigator
+  drawer-navigation.tsx   → DrawerParamList + DrawerNavigator
+```
+
+```tsx
+// root-navigation.tsx
+import {createNativeStackNavigator} from '@react-navigation/native-stack';
+
+export type RootStackParamList = {
+  Login: undefined;
+  Main: undefined;
+  DetailPlanning: {planningId: string};
+};
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+
+export const RootNavigator = () => {
+  return (
+    <Stack.Navigator>
+      <Stack.Screen name="Login" component={LoginScreen} />
+      {/* ... */}
+    </Stack.Navigator>
+  );
+};
+```
+
+This is a deliberate exception to Section 8 (global `.d.ts` for API/feature types) — navigation types are navigator-implementation details, not API domain types, so they stay colocated instead of centralized.
+
+## 21. Screen / feature folder structure (canonical)
+
+Inside `screens/`, a feature/screen folder only ever contains:
+
+- `index.tsx` — the screen component (suffixed `Screen`, Section 3)
+- `style.ts` — screen-level styles (Section 9.1)
+- `hooks/` — screen-specific hooks (for example `use-login.ts`)
+- `components/` — screen-only components, **file named directly after the component** — no `index.tsx` inside `components/` (file `user-avatar.tsx` exporting `UserAvatar`, not `components/user-avatar/index.tsx`)
+- child screen folders, **named after the feature/screen itself** — not wrapped in a generic `screens/` folder. A child screen is a sibling folder to `hooks/` and `components/`, and recursively follows this same structure (it can have its own `hooks/`, `components/`, and further child screens).
+
+Everything else — API types, constants/dummy data, business-agnostic utilities, reusable hooks, context, Redux slices, navigation — lives in the global locations defined in Sections 8, 11, 15, 17, 18, 19, 20.
+
+```
+screens/
+  antrian-planning/
+    index.tsx
+    style.ts
+    hooks/
+      use-antrian-planning.ts
+    components/
+      planning-card.tsx
+    detail-planning/            ← child screen: named after the feature, not "screens/detail-planning"
+      index.tsx
+      style.ts
+      hooks/
+        use-detail-planning.ts
+      components/
+        detail-item.tsx
+    history-planning/            ← another child screen, sibling to detail-planning
+      index.tsx
+      style.ts
+      hooks/
+      components/
+```
+
+## Quick reference (login-style module)
+
+| Topic                                      | Pattern                                                                                                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Screen + design-system inputs / typography | `LoginScreen` + `Typography` / `TextInput` / `Button` in `index.tsx`                                                                                         |
+| UI defaults                                | Omit `size` / `rounded` on shared components; set `Typography` `size` when layout needs it                                                                   |
+| Screen styles                              | Colocated `style.ts` + `StyleSheet.create`                                                                                                                   |
+| Component styles                           | Same file as the component, `StyleSheet.create` at the **bottom** — no separate `style.ts`                                                                   |
+| Hook + API                                 | `use-login.ts` exporting `useLogin`, returning `{ state, func }`, `try/catch/finally` around `unwrap()`                                                      |
+| Domain types                               | `types/{feature}.d.ts` — `export`ed, imported with `import type`; `Payload{Entity}` / `Params{Entity}`; no `Response`/`List` suffix, no Hungarian `I` prefix |
+| RTK Query                                  | `login-api.ts` — mutations / lazy queries registered on the API slice                                                                                        |
+| Constants & dummy data                     | `lib/variables`, grouped files (`key.ts`, `flags.ts`, `dummy-user.ts`) — specific export names                                                               |
+| Feature-only helper function               | Module-private top-level function inside the feature's hook file (not exported)                                                                              |
+| Global reusable utility                    | `lib/utils`, grouped by topic (`date-format.ts`), named exports only                                                                                         |
+| Global reusable hook                       | `lib/hooks` — generic/behavior only, no domain dependency                                                                                                    |
+| Global context                             | `lib/context` — one file: Context + Provider + consumer hook; composed in `app/providers.tsx`                                                                |
+| Navigation types                           | Colocated per navigator file (`root-navigation.tsx`, etc.) — not a global `.d.ts`                                                                            |
+| React Compiler                             | No `useMemo` / `memo`; no `useCallback` except **`useFocusEffect`** (mandatory + `useCallback`)                                                              |
+| `useRef` in hooks/screens                  | All `useRef` calls first, then other hooks                                                                                                                   |
+| Redux slices                               | `src/redux/slices` (global), never colocated in a feature folder                                                                                             |
+| Screen/feature folder                      | Only `index.tsx`, `style.ts`, `hooks/`, `components/`, and named child-screen folders                                                                        |
+| Components folder                          | File named after the component (`user-avatar.tsx`), no `index.tsx`                                                                                           |
+| Colors                                     | Shared `colors` map imported into styles (screen `style.ts` or component file)                                                                               |
+| Before creating new                        | Search `lib/variables` / `lib/utils` / `lib/hooks` / `types/` domain files & entity variants first — extend, don't duplicate                                 |

@@ -1,0 +1,6 @@
+# GitHub Packages (private @knittotextile/*) — file .npmrc di-gitignore.
+# Salin ke .npmrc dan isi token lokal / biarkan Jenkins generate di CI.
+@knittotextile:registry=https://npm.pkg.github.com/
+//npm.pkg.github.com/:_authToken=YOUR_GITHUB_TOKEN
+
+# Catatan: nodeLinker=hoisted sudah di pnpm-workspace.yaml (wajib untuk bare RN).

@@ -1,0 +1,52 @@
+---
+description: Firebase Crashlytics — logging, helpers, and release hygiene for this template
+globs:
+  - src/**/*.ts
+  - src/**/*.tsx
+  - index.js
+  - android/**/*
+  - ios/**/*
+  - scripts/upload-sourcemaps.mjs
+---
+
+# Crashlytics
+
+Read `src/lib/utils/crash-reporting/README.md` for human-oriented detail.
+
+## Imports
+
+- Use `@/lib/utils/crash-reporting` only.
+- Do **not** import `@react-native-firebase/crashlytics` outside `src/lib/utils/crash-reporting/`.
+
+## Collection
+
+- Crashlytics runs on **release** builds only (`!__DEV__`). Debug builds must not send data.
+- Bootstrap: `index.js` imports `./src/lib/utils/crash-reporting/init` immediately after `gesture-handler`.
+
+## Required patterns
+
+| Situation | Action |
+|-----------|--------|
+| `catch` that shows **error toast** to user | Call `recordDomainFailure(scope, error)` before or with toast (except expected business validation the user triggered on purpose). |
+| Important user/domain action | `logBreadcrumb('domain:action')` |
+| Login success | `setCrashlyticsUser(username)` — template uses login username |
+| Logout / 401 flow | `setCrashlyticsUser(null)` via `logout` in `exception.ts` |
+| React render error | Handled by `ErrorBoundary` in `App.tsx` — do not duplicate |
+| RTK / API errors | Handled in `_base-query.ts` — do not duplicate unless documented endpoint exception |
+
+## API non-fatals (automatic)
+
+Base query reports: timeout, network/parsing errors, **5xx**, **all 4xx except 401**. Context is **method + path template only** — no query, body, or response payload.
+
+## Navigation
+
+- Route breadcrumbs are automatic (`nav:<name> params:<json>`).
+- **Never** put secrets or PII in route params; use opaque IDs.
+
+## Prohibited in logs and attributes
+
+Passwords, tokens, refresh tokens, Authorization headers, full API bodies/responses.
+
+## Release / build changes
+
+When editing Android release config, ProGuard, or `scripts/upload-sourcemaps.mjs`, remind to run `pnpm uploadSourcemap` after `*Release` builds and document iOS dSYM steps per README.
