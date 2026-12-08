@@ -31,8 +31,8 @@ pipeline {
   environment {
     CHANNEL      = 'staging'
     OTA_BASE_URL = 'http://192.168.21.22:8888'
-    REPO_URL     = 'https://github.com/knittotextile/knitto-react-native-template.git'
-    OVERWRITE    = 'false'
+    REPO_URL     = 'https://github.com/afrinaldi-knitto/react-native-monorepo.git'
+    OVERWRITE    = 'true'
   }
 
   stages {
@@ -95,12 +95,24 @@ pipeline {
     stage('Generate .npmrc (CI only)') {
       steps {
         withCredentials([string(credentialsId: 'github-packages-token', variable: 'GITHUB_PACKAGES_TOKEN')]) {
-          bat '''
-            @echo off
-            echo @knittotextile:registry=https://npm.pkg.github.com> .npmrc
-            echo //npm.pkg.github.com/:_authToken=%GITHUB_PACKAGES_TOKEN%>> .npmrc
-            echo .npmrc generated at repo root
-          '''
+          script {
+            if (isUnix()) {
+              sh '''
+                set -eu
+                printf '%s\n' '@knittotextile:registry=https://npm.pkg.github.com' "//npm.pkg.github.com/:_authToken=${GITHUB_PACKAGES_TOKEN}" > .npmrc
+                echo ".npmrc generated at repo root"
+              '''
+            } else {
+              powershell '''
+                $ErrorActionPreference = "Stop"
+                [IO.File]::WriteAllLines('.npmrc', @(
+                  '@knittotextile:registry=https://npm.pkg.github.com',
+                  "//npm.pkg.github.com/:_authToken=$($env:GITHUB_PACKAGES_TOKEN)"
+                ))
+                Write-Host ".npmrc generated at repo root"
+              '''
+            }
+          }
         }
       }
     }
@@ -114,14 +126,25 @@ pipeline {
             file(credentialsId: envCred, variable: 'ENV_DEV_FILE'),
             file(credentialsId: gsCred, variable: 'GOOGLE_SERVICES_FILE')
           ]) {
-            bat """
-              @echo off
-              if not exist "${env.APP_DIR}\\android\\app" mkdir "${env.APP_DIR}\\android\\app"
-              copy /Y "%ENV_DEV_FILE%" "${env.APP_DIR}\\.env.development"
-              copy /Y "%ENV_DEV_FILE%" "${env.APP_DIR}\\.env"
-              copy /Y "%GOOGLE_SERVICES_FILE%" "${env.APP_DIR}\\android\\app\\google-services.json"
-              echo secrets written under ${env.APP_DIR}
-            """
+            if (isUnix()) {
+              sh '''
+                set -eu
+                mkdir -p "${APP_DIR}/android/app"
+                cp -f "${ENV_DEV_FILE}" "${APP_DIR}/.env.development"
+                cp -f "${ENV_DEV_FILE}" "${APP_DIR}/.env"
+                cp -f "${GOOGLE_SERVICES_FILE}" "${APP_DIR}/android/app/google-services.json"
+                echo "secrets written under ${APP_DIR}"
+              '''
+            } else {
+              bat """
+                @echo off
+                if not exist "${env.APP_DIR}\\android\\app" mkdir "${env.APP_DIR}\\android\\app"
+                copy /Y "%ENV_DEV_FILE%" "${env.APP_DIR}\\.env.development"
+                copy /Y "%ENV_DEV_FILE%" "${env.APP_DIR}\\.env"
+                copy /Y "%GOOGLE_SERVICES_FILE%" "${env.APP_DIR}\\android\\app\\google-services.json"
+                echo secrets written under ${env.APP_DIR}
+              """
+            }
           }
         }
       }
@@ -130,48 +153,112 @@ pipeline {
     stage('Install JS deps') {
       steps {
         withCredentials([string(credentialsId: 'github-packages-token', variable: 'GITHUB_PACKAGES_TOKEN')]) {
-          bat 'corepack enable && pnpm install --frozen-lockfile'
+          script {
+            if (isUnix()) {
+              sh '''
+                set -eu
+                export PATH="$HOME/Library/pnpm/bin:$HOME/Library/pnpm:/opt/homebrew/bin:/usr/local/bin:$PATH"
+                if ! command -v node >/dev/null 2>&1 && [ -d "$HOME/.nvm/versions/node" ]; then
+                  NVM_BIN=$(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail -n 1 || true)
+                  [ -n "$NVM_BIN" ] && export PATH="$NVM_BIN:$PATH"
+                fi
+                command -v pnpm >/dev/null 2>&1 || corepack enable
+                pnpm install --frozen-lockfile
+              '''
+            } else {
+              bat 'corepack enable && pnpm install --frozen-lockfile'
+            }
+          }
         }
       }
     }
 
     stage('Build APK') {
       steps {
-        bat """
-          @echo off
-          set ENVFILE=.env.development
-          cd ${env.APP_DIR}\\android
-          call gradlew.bat assembleDevelopmentRelease --no-daemon
-        """
+        script {
+          if (isUnix()) {
+            sh '''
+              set -eu
+              export PATH="$HOME/Library/pnpm/bin:$HOME/Library/pnpm:/opt/homebrew/bin:/usr/local/bin:$PATH"
+              if ! command -v node >/dev/null 2>&1 && [ -d "$HOME/.nvm/versions/node" ]; then
+                NVM_BIN=$(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail -n 1 || true)
+                [ -n "$NVM_BIN" ] && export PATH="$NVM_BIN:$PATH"
+              fi
+              if [ -z "${ANDROID_HOME:-}" ] && [ -d "$HOME/Library/Android/sdk" ]; then
+                export ANDROID_HOME="$HOME/Library/Android/sdk"
+                export ANDROID_SDK_ROOT="$ANDROID_HOME"
+              fi
+              if [ -z "${JAVA_HOME:-}" ] && [ -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]; then
+                export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+                export PATH="$JAVA_HOME/bin:$PATH"
+              fi
+              export ENVFILE=.env.development
+              cd "${APP_DIR}/android"
+              chmod +x ./gradlew
+              ./gradlew assembleDevelopmentRelease --no-daemon -x uploadCrashlyticsMappingFileDevelopmentRelease
+            '''
+          } else {
+            bat """
+              @echo off
+              set ENVFILE=.env.development
+              cd ${env.APP_DIR}\\android
+              call gradlew.bat assembleDevelopmentRelease --no-daemon -x uploadCrashlyticsMappingFileDevelopmentRelease
+            """
+          }
+        }
       }
     }
 
     stage('Upload to OTA / Synology') {
       steps {
         withCredentials([string(credentialsId: 'ota-publish-token', variable: 'OTA_PUBLISH_TOKEN')]) {
-          powershell '''
-            $ErrorActionPreference = "Stop"
-            $apk = Get-ChildItem -Path $env:APK_GLOB -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $apk) {
-              throw "APK tidak ditemukan untuk glob: $($env:APK_GLOB)"
+          script {
+            if (isUnix()) {
+              sh '''
+                set -eu
+                apk_dir="${APP_DIR}/android/app/build/outputs/apk/development/release"
+                apk=$(find "$apk_dir" -type f -name '*.apk' 2>/dev/null | head -n 1 || true)
+                if [ -z "$apk" ] || [ ! -f "$apk" ]; then
+                  echo "APK tidak ditemukan di: ${apk_dir}" >&2
+                  exit 1
+                fi
+                echo "Uploading ${apk}"
+                url="${OTA_BASE_URL%/}/v1/admin/apps/${OTA_APP_ID}/apk-share/upload"
+                if [ "${OVERWRITE}" = "true" ] || [ "${OVERWRITE}" = "1" ]; then
+                  resp=$(curl -sS -f -X POST -H "Authorization: Bearer ${OTA_PUBLISH_TOKEN}" -F "channel=${CHANNEL}" -F "apk=@${apk};type=application/vnd.android.package-archive" -F "overwrite=true" "$url")
+                else
+                  resp=$(curl -sS -f -X POST -H "Authorization: Bearer ${OTA_PUBLISH_TOKEN}" -F "channel=${CHANNEL}" -F "apk=@${apk};type=application/vnd.android.package-archive" "$url")
+                fi
+                echo "$resp"
+                echo "Upload sukses."
+              '''
+            } else {
+              powershell '''
+                $ErrorActionPreference = "Stop"
+                $apkDir = Join-Path $env:APP_DIR "android/app/build/outputs/apk/development/release"
+                $apk = Get-ChildItem -Path $apkDir -Filter "*.apk" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+                if (-not $apk) {
+                  throw "APK tidak ditemukan di: $apkDir"
+                }
+                Write-Host "Uploading $($apk.FullName)"
+                $url = "$($env:OTA_BASE_URL.TrimEnd('/'))/v1/admin/apps/$($env:OTA_APP_ID)/apk-share/upload"
+                $curlArgs = @(
+                  '-sS', '-f', '-X', 'POST',
+                  '-H', "Authorization: Bearer $($env:OTA_PUBLISH_TOKEN)",
+                  '-F', "channel=$($env:CHANNEL)",
+                  '-F', "apk=@$($apk.FullName);type=application/vnd.android.package-archive"
+                )
+                if ($env:OVERWRITE -eq "true" -or $env:OVERWRITE -eq "1") {
+                  $curlArgs += @('-F', 'overwrite=true')
+                }
+                $curlArgs += $url
+                $resp = & curl.exe @curlArgs
+                if ($LASTEXITCODE -ne 0) { throw "curl upload gagal (exit $LASTEXITCODE)" }
+                Write-Host $resp
+                Write-Host "Upload sukses."
+              '''
             }
-            Write-Host "Uploading $($apk.FullName)"
-            $url = "$($env:OTA_BASE_URL.TrimEnd('/'))/v1/admin/apps/$($env:OTA_APP_ID)/apk-share/upload"
-            $curlArgs = @(
-              '-sS', '-f', '-X', 'POST',
-              '-H', "Authorization: Bearer $($env:OTA_PUBLISH_TOKEN)",
-              '-F', "channel=$($env:CHANNEL)",
-              '-F', "apk=@$($apk.FullName);type=application/vnd.android.package-archive"
-            )
-            if ($env:OVERWRITE -eq "true" -or $env:OVERWRITE -eq "1") {
-              $curlArgs += @('-F', 'overwrite=true')
-            }
-            $curlArgs += $url
-            $resp = & curl.exe @curlArgs
-            if ($LASTEXITCODE -ne 0) { throw "curl upload gagal (exit $LASTEXITCODE)" }
-            Write-Host $resp
-            Write-Host "Upload sukses."
-          '''
+          }
         }
       }
     }
@@ -179,13 +266,24 @@ pipeline {
 
   post {
     always {
-      bat '''
-        @echo off
-        if exist .npmrc del /f /q .npmrc
-        if exist "%APP_DIR%\\.env" del /f /q "%APP_DIR%\\.env"
-        if exist "%APP_DIR%\\.env.development" del /f /q "%APP_DIR%\\.env.development"
-        if exist "%APP_DIR%\\android\\app\\google-services.json" del /f /q "%APP_DIR%\\android\\app\\google-services.json"
-      '''
+      script {
+        if (isUnix()) {
+          sh '''
+            rm -f .npmrc
+            if [ -n "${APP_DIR:-}" ]; then
+              rm -f "${APP_DIR}/.env" "${APP_DIR}/.env.development" "${APP_DIR}/android/app/google-services.json"
+            fi
+          '''
+        } else {
+          bat '''
+            @echo off
+            if exist .npmrc del /f /q .npmrc
+            if exist "%APP_DIR%\\.env" del /f /q "%APP_DIR%\\.env"
+            if exist "%APP_DIR%\\.env.development" del /f /q "%APP_DIR%\\.env.development"
+            if exist "%APP_DIR%\\android\\app\\google-services.json" del /f /q "%APP_DIR%\\android\\app\\google-services.json"
+          '''
+        }
+      }
       cleanWs(deleteDirs: true, disableDeferredWipeout: true)
     }
     success {
