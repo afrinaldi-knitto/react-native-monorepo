@@ -11,8 +11,8 @@ const serializeForScript = value =>
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
 
-export const renderLanDropHtml = ({nonce, basePath, limits}) => {
-  const configJson = serializeForScript({basePath, limits});
+export const renderLanDropHtml = ({nonce, basePath, limits, qrSvg = '', qrUrl = ''}) => {
+  const configJson = serializeForScript({basePath, limits, qrUrl});
 
   return `<!DOCTYPE html>
 <html lang="id">
@@ -280,6 +280,37 @@ export const renderLanDropHtml = ({nonce, basePath, limits}) => {
       font-size: 0.9rem;
     }
     .ended-banner.show { display: block; }
+    .qr-panel {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+    }
+    .qr-panel.hidden { display: none; }
+    .qr-box {
+      width: 210px;
+      height: 210px;
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 6px;
+      flex-shrink: 0;
+    }
+    .qr-box svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .qr-info {
+      flex: 1 1 220px;
+      min-width: 0;
+    }
+    .qr-url {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      color: var(--accent);
+      word-break: break-all;
+      margin: 6px 0 0;
+    }
   </style>
 </head>
 <body>
@@ -295,6 +326,24 @@ export const renderLanDropHtml = ({nonce, basePath, limits}) => {
     <div id="endedBanner" class="ended-banner">
       Sesi telah berakhir dan seluruh file sementara di server sudah dihapus. Anda dapat menutup halaman ini.
     </div>
+
+    ${
+      qrSvg
+        ? `<section class="card">
+      <h2>
+        <span>QR Code untuk HP</span>
+        <button id="toggleQrBtn" type="button" class="btn-sm">Sembunyikan</button>
+      </h2>
+      <div id="qrPanel" class="qr-panel">
+        <div class="qr-box">${qrSvg}</div>
+        <div class="qr-info">
+          <div class="sub">Scan QR vektor ini dari HP Anda (lebih tajam & cepat terdeteksi dibanding QR terminal).</div>
+          <div id="qrUrlText" class="qr-url"></div>
+        </div>
+      </div>
+    </section>`
+        : ''
+    }
 
     <section class="card">
       <h2>
@@ -362,8 +411,21 @@ export const renderLanDropHtml = ({nonce, basePath, limits}) => {
         noteInput: document.getElementById('noteInput'),
         noteSubmitBtn: document.getElementById('noteSubmitBtn'),
         noteList: document.getElementById('noteList'),
+        toggleQrBtn: document.getElementById('toggleQrBtn'),
+        qrPanel: document.getElementById('qrPanel'),
+        qrUrlText: document.getElementById('qrUrlText'),
         toast: document.getElementById('toast'),
       };
+
+      if (el.qrUrlText && CONFIG.qrUrl) {
+        el.qrUrlText.textContent = CONFIG.qrUrl;
+      }
+      if (el.toggleQrBtn && el.qrPanel) {
+        el.toggleQrBtn.addEventListener('click', () => {
+          const hidden = el.qrPanel.classList.toggle('hidden');
+          el.toggleQrBtn.textContent = hidden ? 'Tampilkan QR' : 'Sembunyikan';
+        });
+      }
 
       const showToast = msg => {
         el.toast.textContent = msg;

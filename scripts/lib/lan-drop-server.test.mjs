@@ -9,8 +9,9 @@ import {
   sweepStaleSessionDirs,
 } from './lan-drop-server.mjs';
 
-test('sanitizeDisplayFileName strips paths and control chars safely', () => {
+test('sanitizeDisplayFileName strips paths, C0/C1 control chars, and BiDi overrides safely', () => {
   assert.equal(sanitizeDisplayFileName('../../evil\r\n"doc.pdf'), 'evildoc.pdf');
+  assert.equal(sanitizeDisplayFileName('file\u009b\u202egpj.exe'), 'filegpj.exe');
   assert.equal(sanitizeDisplayFileName(encodeURIComponent('Laporan Kain 01.jpg')), 'Laporan Kain 01.jpg');
   assert.equal(sanitizeDisplayFileName(''), 'file.bin');
   assert.equal(sanitizeDisplayFileName('..'), 'file.bin');

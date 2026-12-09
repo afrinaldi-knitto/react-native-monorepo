@@ -524,9 +524,10 @@ export const generateQrMatrix = (text, options = {}) => {
 
 export const renderQrToTerminal = (text, options = {}) => {
   const {
-    ecLevel = 'M',
+    ecLevel = 'L',
     quietZone = 2,
     invert = false,
+    compact = false,
     indent = '  ',
   } = options;
   const {modules, size} = generateQrMatrix(text, {ecLevel});
@@ -539,24 +540,74 @@ export const renderQrToTerminal = (text, options = {}) => {
     return modules[mr][mc] === 1;
   };
 
-  // Explicit black foreground on bright-white background guarantees scannable
-  // contrast on both dark and light terminal themes.
-  const stylePrefix = invert ? '\x1b[97;40m' : '\x1b[30;107m';
   const styleReset = '\x1b[0m';
   const lines = [];
 
-  for (let r = 0; r < total; r += 2) {
-    let row = '';
-    for (let c = 0; c < total; c += 1) {
-      const top = isDark(r, c);
-      const bottom = r + 1 < total ? isDark(r + 1, c) : false;
-      if (top && bottom) row += '█';
-      else if (top && !bottom) row += '▀';
-      else if (!top && bottom) row += '▄';
-      else row += ' ';
+  if (compact) {
+    const stylePrefix = invert ? '\x1b[97;40m' : '\x1b[30;107m';
+    for (let r = 0; r < total; r += 2) {
+      let row = '';
+      for (let c = 0; c < total; c += 1) {
+        const top = isDark(r, c);
+        const bottom = r + 1 < total ? isDark(r + 1, c) : false;
+        if (top && bottom) row += '█';
+        else if (top && !bottom) row += '▀';
+        else if (!top && bottom) row += '▄';
+        else row += ' ';
+      }
+      lines.push(`${indent}${stylePrefix}${row}${styleReset}`);
     }
-    lines.push(`${indent}${stylePrefix}${row}${styleReset}`);
+    return lines.join('\n');
+  }
+
+  // Solid full-block mode (when compact: false): 2 spaces per module.
+  const darkBg = invert ? '\x1b[107m' : '\x1b[40m';
+  const lightBg = invert ? '\x1b[40m' : '\x1b[107m';
+
+  for (let r = 0; r < total; r += 1) {
+    let row = '';
+    let prevDark = null;
+    for (let c = 0; c < total; c += 1) {
+      const dark = isDark(r, c);
+      if (dark !== prevDark) {
+        row += dark ? darkBg : lightBg;
+        prevDark = dark;
+      }
+      row += '  ';
+    }
+    lines.push(`${indent}${row}${styleReset}`);
   }
 
   return lines.join('\n');
+};
+
+export const renderQrToSvg = (text, options = {}) => {
+  const {ecLevel = 'L', quietZone = 4} = options;
+  const {modules, size} = generateQrMatrix(text, {ecLevel});
+  const total = size + quietZone * 2;
+
+  const segments = [];
+  for (let r = 0; r < size; r += 1) {
+    let runStart = -1;
+    for (let c = 0; c <= size; c += 1) {
+      const dark = c < size && modules[r][c] === 1;
+      if (dark && runStart === -1) {
+        runStart = c;
+      } else if (!dark && runStart !== -1) {
+        const x = runStart + quietZone;
+        const y = r + quietZone;
+        const w = c - runStart;
+        segments.push(`M${x} ${y}h${w}v1h-${w}z`);
+        runStart = -1;
+      }
+    }
+  }
+
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" ` +
+    `shape-rendering="crispEdges" role="img" aria-label="QR Code sesi LAN Drop">` +
+    `<rect width="${total}" height="${total}" fill="#ffffff"/>` +
+    `<path fill="#000000" d="${segments.join('')}"/>` +
+    `</svg>`
+  );
 };

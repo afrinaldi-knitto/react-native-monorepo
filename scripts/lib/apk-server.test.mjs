@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  isPrivateLanIpv4,
   resolveQrHost,
   sanitizeDownloadFilename,
   startApkServer,
@@ -18,29 +19,9 @@ test('sanitizeDownloadFilename strips unsafe characters and path traversal', () 
   assert.equal(sanitizeDownloadFilename(''), 'app.apk');
 });
 
-test('resolveQrHost resolves verified nip.io domain and falls back cleanly', async () => {
-  const matched = await resolveQrHost('192.168.22.42', {
-    lookup: async host => {
-      assert.equal(host, '192-168-22-42.nip.io');
-      return {address: '192.168.22.42', family: 4};
-    },
-  });
-  assert.deepEqual(matched, {qrHost: '192-168-22-42.nip.io', mode: 'nip.io'});
-
-  const mismatched = await resolveQrHost('192.168.22.42', {
-    lookup: async () => ({address: '10.0.0.1', family: 4}),
-  });
-  assert.deepEqual(mismatched, {qrHost: '192.168.22.42', mode: 'ip'});
-
-  const offline = await resolveQrHost('192.168.22.42', {
-    lookup: async () => {
-      throw new Error('ENOTFOUND');
-    },
-  });
-  assert.deepEqual(offline, {qrHost: '192.168.22.42', mode: 'ip'});
-
-  const raw = await resolveQrHost('192.168.22.42', {rawIp: true});
-  assert.deepEqual(raw, {qrHost: '192.168.22.42', mode: 'ip'});
+test('resolveQrHost uses pure local IP by default and validates custom qrHost', async () => {
+  const local = await resolveQrHost('192.168.22.42');
+  assert.deepEqual(local, {qrHost: '192.168.22.42', mode: 'ip'});
 
   const custom = await resolveQrHost('192.168.22.42', {qrHost: 'drop.lan.local'});
   assert.deepEqual(custom, {qrHost: 'drop.lan.local', mode: 'custom'});
@@ -48,6 +29,21 @@ test('resolveQrHost resolves verified nip.io domain and falls back cleanly', asy
   await assert.rejects(
     () => resolveQrHost('192.168.22.42', {qrHost: 'bad host/evil'}),
     /tidak valid/i,
+  );
+
+  assert.equal(isPrivateLanIpv4('192.168.1.10'), true);
+  assert.equal(isPrivateLanIpv4('10.foo.bar'), false);
+  assert.equal(isPrivateLanIpv4('8.8.8.8'), false);
+});
+
+test('startApkServer rejects 0.0.0.0 and non-IPv4 host', async () => {
+  await assert.rejects(
+    () => startApkServer({apkPath: 'sample.apk', host: '0.0.0.0'}),
+    /IPv4 spesifik/i,
+  );
+  await assert.rejects(
+    () => startApkServer({apkPath: 'sample.apk', host: 'not-an-ip'}),
+    /IPv4 spesifik/i,
   );
 });
 

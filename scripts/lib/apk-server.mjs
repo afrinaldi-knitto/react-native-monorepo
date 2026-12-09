@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -15,36 +15,13 @@ export const isValidHostname = value =>
   HOSTNAME_PATTERN.test(value);
 
 export const resolveQrHost = async (host, options = {}) => {
-  const {qrHost = null, rawIp = false, timeoutMs = 1500, lookup = dns.lookup} = options;
+  const {qrHost = null} = options;
 
   if (qrHost) {
     if (!isValidHostname(qrHost)) {
       throw new Error(`Hostname --qr-host tidak valid: ${qrHost}`);
     }
     return {qrHost, mode: 'custom'};
-  }
-
-  if (rawIp || !isPrivateLanIpv4(host)) {
-    return {qrHost: host, mode: 'ip'};
-  }
-
-  const nipHost = `${host.replace(/\./g, '-')}.nip.io`;
-  let timer = null;
-  try {
-    const resolved = await Promise.race([
-      lookup(nipHost, {family: 4}),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('DNS_TIMEOUT')), timeoutMs);
-        timer.unref?.();
-      }),
-    ]);
-    if (resolved?.address === host) {
-      return {qrHost: nipHost, mode: 'nip.io'};
-    }
-  } catch {
-    // Offline or DNS rebinding protection active — fall back cleanly to raw IP
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 
   return {qrHost: host, mode: 'ip'};
@@ -54,6 +31,7 @@ const VIRTUAL_IFACE_PATTERN =
   /^(lo|utun|tun|tap|awdl|llw|bridge|docker|br-|veth|vmnet|vboxnet|virbr|tailscale|wg|zt|anpi)/i;
 
 export const isPrivateLanIpv4 = ip => {
+  if (typeof ip !== 'string' || !net.isIPv4(ip)) return false;
   if (ip.startsWith('192.168.')) return true;
   if (ip.startsWith('10.')) return true;
   const parts = ip.split('.').map(Number);
@@ -144,20 +122,26 @@ export const startApkServer = async options => {
   if (!apkPath) {
     throw new Error('apkPath wajib diisi.');
   }
-  if (!host) {
-    throw new Error('host wajib diisi.');
+  if (!host || !net.isIPv4(host) || host === '0.0.0.0') {
+    throw new Error(`host tidak valid (harus IPv4 spesifik, bukan 0.0.0.0): ${host}`);
   }
   if (publicHost && !isValidHostname(publicHost)) {
     throw new Error(`publicHost tidak valid: ${publicHost}`);
   }
 
   const resolvedApkPath = path.resolve(apkPath);
-  const initialStat = await fs.promises.stat(resolvedApkPath);
-  if (!initialStat.isFile()) {
-    throw new Error(`Target bukan file regular: ${resolvedApkPath}`);
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+  const initialFh = await fs.promises.open(resolvedApkPath, openFlags);
+  try {
+    const initialStat = await initialFh.stat();
+    if (!initialStat.isFile()) {
+      throw new Error(`Target bukan file regular: ${resolvedApkPath}`);
+    }
+  } finally {
+    await initialFh.close().catch(() => {});
   }
 
-  const token = crypto.randomBytes(16).toString('base64url');
+  const token = crypto.randomBytes(12).toString('base64url');
   const safeFilename = sanitizeDownloadFilename(
     downloadName || path.basename(resolvedApkPath),
   );
@@ -209,14 +193,18 @@ export const startApkServer = async options => {
       return;
     }
 
+    let fh;
     let stat;
     try {
-      stat = await fs.promises.stat(resolvedApkPath);
+      fh = await fs.promises.open(resolvedApkPath, openFlags);
+      stat = await fh.stat();
       if (!stat.isFile()) {
+        await fh.close().catch(() => {});
         sendPlain(res, 404, 'APK file unavailable');
         return;
       }
     } catch {
+      await fh?.close().catch(() => {});
       sendPlain(res, 404, 'APK file no longer exists');
       return;
     }
@@ -233,6 +221,7 @@ export const startApkServer = async options => {
     });
 
     if (method === 'HEAD') {
+      await fh.close().catch(() => {});
       res.end();
       return;
     }
@@ -241,7 +230,7 @@ export const startApkServer = async options => {
     const remoteAddress = req.socket?.remoteAddress || 'unknown';
     onDownloadStart?.({remoteAddress, sizeBytes: stat.size});
 
-    const stream = fs.createReadStream(resolvedApkPath);
+    const stream = fh.createReadStream({autoClose: true});
     let finished = false;
 
     res.on('finish', () => {
@@ -272,6 +261,10 @@ export const startApkServer = async options => {
 
     stream.pipe(res);
   });
+
+  server.maxConnections = 64;
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 0;
 
   server.on('connection', socket => {
     sockets.add(socket);

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {isValidHostname, safeTokenEquals} from './apk-server.mjs';
 import {renderLanDropHtml} from './lan-drop-ui.mjs';
+import {renderQrToSvg} from './qrcode.mjs';
 
 const SESSION_PREFIX = 'lan-drop-';
 const UUID_PATTERN =
@@ -58,7 +59,7 @@ export const sanitizeDisplayFileName = rawName => {
     .replace(/\\/g, '/')
     .split('/')
     .pop()
-    ?.replace(/[\x00-\x1f\x7f"]/g, '')
+    ?.replace(/[\x00-\x1f\x7f-\x9f"\u202a-\u202e\u2066-\u2069]/g, '')
     .trim();
 
   if (!base || base === '.' || base === '..') {
@@ -177,22 +178,26 @@ export const startLanDropServer = async options => {
     // Ignore on filesystems without POSIX chmod support
   }
 
-  const token = crypto.randomBytes(16).toString('base64url');
+  const token = crypto.randomBytes(12).toString('base64url');
   const basePath = `/s/${token}`;
 
   const files = new Map();
   const notes = new Map();
   const sseClients = new Set();
   const sockets = new Set();
+  const activeStreams = new Set();
 
   let usedBytes = 0;
   let inFlightBytes = 0;
   let activeUploads = 0;
   let activeDownloads = 0;
+  let pendingNotes = 0;
   let closed = false;
   let cleanedUp = false;
   let idleTimer = null;
   let sseKeepAliveTimer = null;
+  let activeQrUrl = '';
+  let activeQrSvg = '';
   const allowedOrigins = new Set();
 
   const limits = {
@@ -205,11 +210,13 @@ export const startLanDropServer = async options => {
 
   const cleanupSync = () => {
     if (cleanedUp) return;
-    cleanedUp = true;
     try {
       fs.rmSync(sessionDir, {recursive: true, force: true});
+      if (!fs.existsSync(sessionDir)) {
+        cleanedUp = true;
+      }
     } catch {
-      // Best-effort cleanup on exit
+      // Best-effort cleanup; keep cleanedUp false so stop()/exit can retry
     }
   };
 
@@ -298,6 +305,8 @@ export const startLanDropServer = async options => {
     resetIdleTimer();
 
     const writeStream = fs.createWriteStream(diskPath, {mode: 0o600});
+    activeStreams.add(writeStream);
+    writeStream.once('close', () => activeStreams.delete(writeStream));
     let writtenBytes = 0;
     let settled = false;
 
@@ -318,8 +327,12 @@ export const startLanDropServer = async options => {
         activeUploads = Math.max(0, activeUploads - 1);
         releaseInFlight();
         req.pause();
-        writeStream.destroy();
-        unlinkPartial();
+        if (writeStream.closed) {
+          unlinkPartial();
+        } else {
+          writeStream.once('close', unlinkPartial);
+          writeStream.destroy();
+        }
         if (statusCode) {
           sendJson(res, statusCode, {error: errorMsg});
         }
@@ -420,6 +433,16 @@ export const startLanDropServer = async options => {
       return;
     }
 
+    // Reserve download slot synchronously before awaiting open/stat to avoid TOCTOU
+    activeDownloads += 1;
+    let decremented = false;
+    const doneDownload = () => {
+      if (decremented) return;
+      decremented = true;
+      activeDownloads = Math.max(0, activeDownloads - 1);
+      resetIdleTimer();
+    };
+
     const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
     let fh;
     let stat;
@@ -427,12 +450,14 @@ export const startLanDropServer = async options => {
       fh = await fs.promises.open(entry.diskPath, openFlags);
       stat = await fh.stat();
       if (!stat.isFile()) {
-        await fh.close();
+        await fh.close().catch(() => {});
+        doneDownload();
         sendPlain(res, 404, 'File tidak tersedia');
         return;
       }
     } catch {
       await fh?.close().catch(() => {});
+      doneDownload();
       sendPlain(res, 404, 'File tidak tersedia');
       return;
     }
@@ -449,24 +474,18 @@ export const startLanDropServer = async options => {
 
     if (method === 'HEAD') {
       await fh.close().catch(() => {});
+      doneDownload();
       res.end();
       return;
     }
 
-    activeDownloads += 1;
     resetIdleTimer();
     const remoteAddress = req.socket?.remoteAddress || 'unknown';
 
     let finished = false;
-    let decremented = false;
-    const doneDownload = () => {
-      if (decremented) return;
-      decremented = true;
-      activeDownloads = Math.max(0, activeDownloads - 1);
-      resetIdleTimer();
-    };
-
     const stream = fh.createReadStream({autoClose: true});
+    activeStreams.add(stream);
+    stream.once('close', () => activeStreams.delete(stream));
 
     res.on('finish', () => {
       finished = true;
@@ -530,51 +549,56 @@ export const startLanDropServer = async options => {
       sendJson(res, 403, {error: 'Header atau origin request tidak valid'});
       return;
     }
-    if (notes.size >= maxNotes) {
+    if (notes.size + pendingNotes >= maxNotes) {
       sendJson(res, 409, {error: `Batas maksimum ${maxNotes} catatan per sesi tercapai`});
       return;
     }
 
-    let raw;
+    pendingNotes += 1;
     try {
-      raw = await readBodyLimited(req, maxNoteBytes);
-    } catch (err) {
-      if (err.code === 'PAYLOAD_TOO_LARGE') {
-        sendJson(res, 413, {error: 'Ukuran teks terlalu besar (maks 64 KB)'});
+      let raw;
+      try {
+        raw = await readBodyLimited(req, maxNoteBytes);
+      } catch (err) {
+        if (err.code === 'PAYLOAD_TOO_LARGE') {
+          sendJson(res, 413, {error: 'Ukuran teks terlalu besar (maks 64 KB)'});
+          return;
+        }
+        sendJson(res, 400, {error: 'Request tidak valid'});
         return;
       }
-      sendJson(res, 400, {error: 'Request tidak valid'});
-      return;
-    }
 
-    let parsed;
-    try {
-      parsed = JSON.parse(raw.toString('utf8'));
-    } catch {
-      sendJson(res, 400, {error: 'JSON tidak valid'});
-      return;
-    }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw.toString('utf8'));
+      } catch {
+        sendJson(res, 400, {error: 'JSON tidak valid'});
+        return;
+      }
 
-    const text = typeof parsed?.text === 'string' ? parsed.text.trim() : '';
-    if (!text) {
-      sendJson(res, 400, {error: 'Teks tidak boleh kosong'});
-      return;
-    }
+      const text = typeof parsed?.text === 'string' ? parsed.text.trim() : '';
+      if (!text) {
+        sendJson(res, 400, {error: 'Teks tidak boleh kosong'});
+        return;
+      }
 
-    const note = {
-      id: crypto.randomUUID(),
-      text,
-      createdAt: Date.now(),
-    };
-    notes.set(note.id, note);
-    resetIdleTimer();
-    broadcast('note-added', note);
-    onEvent?.({
-      type: 'note-added',
-      note,
-      remoteAddress: req.socket?.remoteAddress || 'unknown',
-    });
-    sendJson(res, 201, {note});
+      const note = {
+        id: crypto.randomUUID(),
+        text,
+        createdAt: Date.now(),
+      };
+      notes.set(note.id, note);
+      resetIdleTimer();
+      broadcast('note-added', note);
+      onEvent?.({
+        type: 'note-added',
+        note,
+        remoteAddress: req.socket?.remoteAddress || 'unknown',
+      });
+      sendJson(res, 201, {note});
+    } finally {
+      pendingNotes = Math.max(0, pendingNotes - 1);
+    }
   };
 
   const handleDeleteNote = (req, res, noteId) => {
@@ -653,7 +677,13 @@ export const startLanDropServer = async options => {
       }
       resetIdleTimer();
       const nonce = crypto.randomBytes(16).toString('base64');
-      const html = renderLanDropHtml({nonce, basePath, limits});
+      const html = renderLanDropHtml({
+        nonce,
+        basePath,
+        limits,
+        qrSvg: activeQrSvg,
+        qrUrl: activeQrUrl,
+      });
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Length': String(Buffer.byteLength(html)),
@@ -803,6 +833,8 @@ export const startLanDropServer = async options => {
   }
   const url = `${ipOrigin}${basePath}`;
   const qrUrl = `http://${publicHost || host}:${actualPort}${basePath}`;
+  activeQrUrl = qrUrl;
+  activeQrSvg = renderQrToSvg(qrUrl, {ecLevel: 'L', quietZone: 4});
 
   sseKeepAliveTimer = setInterval(() => {
     for (const client of sseClients) {
@@ -837,6 +869,15 @@ export const startLanDropServer = async options => {
       }
     }
     sseClients.clear();
+
+    for (const stream of activeStreams) {
+      try {
+        stream.destroy();
+      } catch {
+        // Ignore already-destroyed stream
+      }
+    }
+    activeStreams.clear();
 
     for (const socket of sockets) {
       socket.destroy();

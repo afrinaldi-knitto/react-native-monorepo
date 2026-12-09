@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {generateQrMatrix, renderQrToTerminal} from './qrcode.mjs';
+import {generateQrMatrix, renderQrToSvg, renderQrToTerminal} from './qrcode.mjs';
 
 test('generateQrMatrix produces valid Version 1..10 dimensions and finder patterns', () => {
   const cases = [
@@ -46,20 +46,41 @@ test('generateQrMatrix throws for oversized payload', () => {
   );
 });
 
-test('renderQrToTerminal renders compact half-block rows with ANSI reset', () => {
-  const output = renderQrToTerminal('http://192.168.1.10:8080/d/testtoken', {
-    quietZone: 2,
+test('renderQrToTerminal renders smaller solid full-block by default and supports compact/invert', () => {
+  const url = 'http://192-168-22-42.nip.io:8080/d/testtoken1234567';
+
+  // Default: solid full-block, ECC L (Version 3 = 29x29) + quietZone 2 -> 33 lines
+  const full = renderQrToTerminal(url);
+  const fullLines = full.split('\n');
+  assert.equal(fullLines.length, 33);
+  for (const line of fullLines) {
+    assert.ok(line.includes('\x1b[107m'));
+    assert.ok(line.endsWith('\x1b[0m'));
+  }
+
+  // Compact half-block mode with quietZone 2 -> ceil(33/2) = 17 lines
+  const compact = renderQrToTerminal(url, {
+    compact: true,
   });
-  const lines = output.split('\n');
-  // Version 3 (29x29) + 4 quiet = 33 -> ceil(33/2) = 17 lines
-  assert.equal(lines.length, 17);
-  for (const line of lines) {
+  const compactLines = compact.split('\n');
+  assert.equal(compactLines.length, 17);
+  for (const line of compactLines) {
     assert.ok(line.includes('\x1b[30;107m'));
     assert.ok(line.endsWith('\x1b[0m'));
   }
 
-  const inverted = renderQrToTerminal('http://192.168.1.10:8080/d/testtoken', {
+  const inverted = renderQrToTerminal(url, {
+    compact: true,
     invert: true,
   });
   assert.ok(inverted.includes('\x1b[97;40m'));
+});
+
+test('renderQrToSvg outputs crisp vector SVG with 4-module quiet zone', () => {
+  const svg = renderQrToSvg('http://192-168-22-42.nip.io:8080/s/testtoken');
+  assert.ok(svg.startsWith('<svg '));
+  assert.ok(svg.includes('viewBox="0 0 37 37"'));
+  assert.ok(svg.includes('shape-rendering="crispEdges"'));
+  assert.ok(svg.includes('<path fill="#000000" d="M'));
+  assert.ok(svg.endsWith('</svg>'));
 });

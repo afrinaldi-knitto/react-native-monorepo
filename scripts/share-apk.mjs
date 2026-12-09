@@ -9,6 +9,7 @@
  *   pnpm apk:share -- --list
  *   pnpm apk:share -- --pick 1 --port 8787
  */
+import net from 'node:net';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
@@ -18,6 +19,7 @@ import {
 } from './lib/apk-scanner.mjs';
 import {
   detectLanInterfaces,
+  isPrivateLanIpv4,
   isValidHostname,
   resolveQrHost,
   startApkServer,
@@ -43,17 +45,26 @@ Usage:
 Options:
   --app <name>        Filter berdasarkan nama/slug app (mis. quality-check)
   --variant <name>    Filter berdasarkan variant (mis. developmentDebug, release)
-  --host <ip>         Override IP LAN bind (default: deteksi otomatis)
-  --qr-host <domain>  Override hostname di URL QR (default: *.nip.io otomatis jika tersedia)
-  --raw-ip            Gunakan IP langsung di URL QR (tanpa hostname .nip.io)
+  --host <ip>         Override IP LAN bind (default: deteksi LAN privat otomatis)
+  --qr-host <domain>  Override hostname lokal/intranet di URL QR (default: IP LAN langsung)
   --port <num>        Port HTTP server (default: 0 / otomatis dari OS)
-  --timeout <min>     Auto-stop jika idle N menit (default: 30, 0 = tanpa timeout)
+  --timeout <min>     Auto-stop jika idle N menit (default: 30, 0..1440, 0 = tanpa timeout)
   --list              Tampilkan semua APK terdeteksi lalu keluar (non-interaktif)
   --pick <n>          Langsung pilih APK urutan ke-n (1-based) tanpa prompt
+  --compact           Gunakan QR half-block lebih kecil (untuk terminal sangat sempit)
+  --large             Tampilkan QR dengan quiet-zone ekstra lebar
   --invert            Tampilkan warna QR terbalik (untuk tema terminal khusus)
   --no-qr             Jangan cetak QR code (tampilkan URL saja)
   -h, --help          Tampilkan bantuan ini
 `);
+};
+
+const requireValue = (argv, idx, flag) => {
+  const val = argv[idx];
+  if (val === undefined || val.trim() === '' || val.startsWith('-')) {
+    throw new Error(`Flag ${flag} membutuhkan nilai yang valid.`);
+  }
+  return val.trim();
 };
 
 const parseArgs = argv => {
@@ -67,6 +78,8 @@ const parseArgs = argv => {
     timeoutMin: 30,
     list: false,
     pick: null,
+    compact: false,
+    large: false,
     invert: false,
     noQr: false,
     help: false,
@@ -79,6 +92,10 @@ const parseArgs = argv => {
       args.help = true;
     } else if (token === '--list') {
       args.list = true;
+    } else if (token === '--compact') {
+      args.compact = true;
+    } else if (token === '--large') {
+      args.large = true;
     } else if (token === '--invert') {
       args.invert = true;
     } else if (token === '--no-qr') {
@@ -86,31 +103,37 @@ const parseArgs = argv => {
     } else if (token === '--raw-ip') {
       args.rawIp = true;
     } else if (token === '--qr-host') {
-      const val = argv[++i] ?? '';
+      const val = requireValue(argv, ++i, '--qr-host');
       if (!isValidHostname(val)) {
         throw new Error(`Nilai --qr-host bukan hostname valid: ${val}`);
       }
       args.qrHost = val;
     } else if (token === '--app') {
-      args.app = argv[++i] ?? null;
+      args.app = requireValue(argv, ++i, '--app');
     } else if (token === '--variant') {
-      args.variant = argv[++i] ?? null;
+      args.variant = requireValue(argv, ++i, '--variant');
     } else if (token === '--host') {
-      args.host = argv[++i] ?? null;
+      const val = requireValue(argv, ++i, '--host');
+      if (!net.isIPv4(val) || val === '0.0.0.0') {
+        throw new Error(
+          `Nilai --host harus alamat IPv4 spesifik (bukan 0.0.0.0): ${val}`,
+        );
+      }
+      args.host = val;
     } else if (token === '--port') {
-      const parsed = Number(argv[++i]);
+      const parsed = Number(requireValue(argv, ++i, '--port'));
       if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
         throw new Error('Nilai --port harus angka bulat 0..65535.');
       }
       args.port = parsed;
     } else if (token === '--timeout') {
-      const parsed = Number(argv[++i]);
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        throw new Error('Nilai --timeout harus angka >= 0 (menit).');
+      const parsed = Number(requireValue(argv, ++i, '--timeout'));
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1440) {
+        throw new Error('Nilai --timeout harus angka 0..1440 (menit).');
       }
       args.timeoutMin = parsed;
     } else if (token === '--pick') {
-      const parsed = Number(argv[++i]);
+      const parsed = Number(requireValue(argv, ++i, '--pick'));
       if (!Number.isInteger(parsed) || parsed < 1) {
         throw new Error('Nilai --pick harus angka bulat >= 1.');
       }
@@ -157,28 +180,32 @@ const printApkTable = apks => {
 
 const resolveLanHost = async args => {
   if (args.host) {
+    if (!isPrivateLanIpv4(args.host) && args.host !== '127.0.0.1') {
+      console.warn(
+        `${ANSI.yellow}Peringatan: --host ${args.host} bukan IP LAN privat RFC1918.${ANSI.reset}`,
+      );
+    }
     return args.host;
   }
 
   const interfaces = detectLanInterfaces();
-  if (interfaces.length === 0) {
+  const privateLan = interfaces.filter(i => i.isPrivate && !i.isVirtual);
+
+  if (privateLan.length === 0) {
     throw new Error(
-      'Tidak ada interface jaringan LAN (IPv4) aktif yang terdeteksi. Pastikan terhubung ke Wi-Fi/LAN kantor atau tentukan manual dengan --host <ip>.',
+      'Tidak ada interface LAN privat (Wi-Fi/Ethernet RFC1918) yang terdeteksi. ' +
+        'Hubungkan ke Wi-Fi/LAN kantor atau tentukan IP secara eksplisit dengan --host <ip>.',
     );
   }
 
-  // Prefer non-virtual private LAN interfaces; only prompt if multiple distinct real LAN IPs exist.
-  const realLan = interfaces.filter(i => i.isPrivate && !i.isVirtual);
-  const choices = realLan.length > 0 ? realLan : interfaces;
-
-  if (choices.length === 1 || !process.stdin.isTTY || !process.stdout.isTTY || args.pick) {
-    return choices[0].address;
+  if (privateLan.length === 1 || !process.stdin.isTTY || !process.stdout.isTTY || args.pick) {
+    return privateLan[0].address;
   }
 
   const picked = await promptSelect({
     title: 'Pilih Interface Jaringan LAN',
     subtitle: 'Pilih IP yang satu jaringan Wi-Fi dengan HP Android:',
-    items: choices,
+    items: privateLan,
     formatItem: iface => `${iface.address}  (${iface.name})`,
     hint: '↑/↓ navigasi · Enter pilih · q/Esc keluar',
   });
@@ -214,7 +241,14 @@ const renderServingScreen = ({apk, serverInfo, args, timeoutMin, logs, useRawIpQ
   lines.push('');
 
   if (!args.noQr) {
-    lines.push(renderQrToTerminal(activeQrUrl, {invert: args.invert, quietZone: 2}));
+    lines.push(
+      renderQrToTerminal(activeQrUrl, {
+        ecLevel: 'L',
+        quietZone: args.large ? 4 : 2,
+        compact: args.compact,
+        invert: args.invert,
+      }),
+    );
     lines.push('');
   }
 
@@ -305,6 +339,7 @@ const serveSelectedApk = async ({apk, host, args}) => {
   };
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
+  process.once('SIGHUP', onSignal);
 
   try {
     redraw();
@@ -335,6 +370,7 @@ const serveSelectedApk = async ({apk, host, args}) => {
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
+    process.off('SIGHUP', onSignal);
     await serverInfo.stop();
   }
 };

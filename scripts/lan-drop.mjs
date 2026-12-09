@@ -42,13 +42,14 @@ Usage:
 
 Options:
   --host <ip>          Override IP LAN IPv4 (default: deteksi LAN privat otomatis)
-  --qr-host <domain>   Override hostname di URL QR (default: *.nip.io otomatis jika tersedia)
-  --raw-ip             Gunakan IP langsung di URL QR (tanpa hostname .nip.io)
+  --qr-host <domain>   Override hostname lokal/intranet di URL QR (default: IP LAN langsung)
   --port <num>         Port HTTP server (default: 0 / otomatis dari OS)
   --timeout <min>      Auto-stop jika idle N menit (default: 30, 0..1440, 0 = nonaktif)
   --max-file-mb <mb>   Batas ukuran per file dalam MB (default: 500)
   --max-total-mb <mb>  Kuota total sesi dalam MB (default: 2048)
   --open               Otomatis buka halaman sesi di browser PC
+  --compact            Gunakan QR half-block lebih kecil (untuk terminal sangat sempit)
+  --large              Tampilkan QR dengan quiet-zone ekstra lebar
   --invert             Tampilkan warna QR terbalik (untuk tema terminal khusus)
   --no-qr              Jangan cetak QR code (tampilkan URL saja)
   -h, --help           Tampilkan bantuan ini
@@ -73,6 +74,8 @@ const parseArgs = argv => {
     maxFileMb: 500,
     maxTotalMb: 2048,
     open: false,
+    compact: false,
+    large: false,
     invert: false,
     noQr: false,
     help: false,
@@ -85,6 +88,10 @@ const parseArgs = argv => {
       args.help = true;
     } else if (token === '--open') {
       args.open = true;
+    } else if (token === '--compact') {
+      args.compact = true;
+    } else if (token === '--large') {
+      args.large = true;
     } else if (token === '--invert') {
       args.invert = true;
     } else if (token === '--no-qr') {
@@ -144,6 +151,12 @@ const parseArgs = argv => {
 
   return args;
 };
+
+const sanitizeForTerminal = value =>
+  String(value ?? '')
+    .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 const openInBrowser = url => {
   try {
@@ -235,7 +248,14 @@ const renderScreen = ({serverInfo, args, logs, useRawIpQr}) => {
   lines.push('');
 
   if (!args.noQr) {
-    lines.push(renderQrToTerminal(activeQrUrl, {invert: args.invert, quietZone: 2}));
+    lines.push(
+      renderQrToTerminal(activeQrUrl, {
+        ecLevel: 'L',
+        quietZone: args.large ? 4 : 2,
+        compact: args.compact,
+        invert: args.invert,
+      }),
+    );
     lines.push('');
   }
 
@@ -309,17 +329,20 @@ const main = async () => {
     maxTotalBytes: Math.floor(args.maxTotalMb * 1024 * 1024),
     onEvent: evt => {
       if (evt.type === 'file-added') {
+        const safeName = sanitizeForTerminal(evt.file.name);
         logs.push(
-          `${ANSI.green}[${ts()}]${ANSI.reset} Upload: ${evt.file.name} (${formatBytes(evt.file.sizeBytes)}) dari ${evt.remoteAddress}`,
+          `${ANSI.green}[${ts()}]${ANSI.reset} Upload: ${safeName} (${formatBytes(evt.file.sizeBytes)}) dari ${evt.remoteAddress}`,
         );
       } else if (evt.type === 'file-downloaded') {
+        const safeName = sanitizeForTerminal(evt.file.name);
         logs.push(
-          `${ANSI.cyan}[${ts()}]${ANSI.reset} Download: ${evt.file.name} oleh ${evt.remoteAddress}`,
+          `${ANSI.cyan}[${ts()}]${ANSI.reset} Download: ${safeName} oleh ${evt.remoteAddress}`,
         );
       } else if (evt.type === 'file-deleted') {
-        logs.push(`${ANSI.yellow}[${ts()}]${ANSI.reset} Dihapus: ${evt.file.name}`);
+        const safeName = sanitizeForTerminal(evt.file.name);
+        logs.push(`${ANSI.yellow}[${ts()}]${ANSI.reset} Dihapus: ${safeName}`);
       } else if (evt.type === 'note-added') {
-        const preview = evt.note.text.replace(/\s+/g, ' ').slice(0, 48);
+        const preview = sanitizeForTerminal(evt.note.text).slice(0, 48);
         logs.push(
           `${ANSI.green}[${ts()}]${ANSI.reset} Teks baru dari ${evt.remoteAddress}: "${preview}"`,
         );
@@ -350,6 +373,7 @@ const main = async () => {
   process.once('exit', onExitCleanup);
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
+  process.once('SIGHUP', onSignal);
 
   try {
     redraw();
@@ -384,6 +408,7 @@ const main = async () => {
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
+    process.off('SIGHUP', onSignal);
     await serverInfo.stop(endReason);
     restoreTerminal();
   }
