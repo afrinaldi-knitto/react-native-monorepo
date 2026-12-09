@@ -192,14 +192,14 @@ pipeline {
               export ENVFILE=.env.production
               cd "${APP_DIR}/android"
               chmod +x ./gradlew
-              ./gradlew assembleProductionRelease --no-daemon -x uploadCrashlyticsMappingFileProductionRelease
+              ./gradlew assembleProductionRelease --no-daemon
             '''
           } else {
             bat """
               @echo off
               set ENVFILE=.env.production
               cd ${env.APP_DIR}\\android
-              call gradlew.bat assembleProductionRelease --no-daemon -x uploadCrashlyticsMappingFileProductionRelease
+              call gradlew.bat assembleProductionRelease --no-daemon
             """
           }
         }
