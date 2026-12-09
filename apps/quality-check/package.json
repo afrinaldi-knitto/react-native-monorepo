@@ -1,6 +1,6 @@
 {
   "name": "@knitto/quality-check",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "versionCode": 1,
   "private": true,
   "scripts": {
@@ -16,10 +16,10 @@
     "dev:ios": "cross-env ENVFILE=.env.development pnpm react-native run-ios --port=8282",
     "dev:emu": "cross-env ENVFILE=.env.development pnpm react-native run-android --mode=developmentDebug --appIdSuffix=development --port=8282 -PreactNativeArchitectures=x86",
     "androidProd": "cross-env ENVFILE=.env.production pnpm react-native run-android --mode=productionDebug",
-    "buildApkDev": "cross-env ENVFILE=.env.development pnpm react-native bundle --platform android --dev false --entry-file index.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res && cd android && cross-env ENVFILE=.env.development ./gradlew assembleDebug",
+    "buildApkDev": "cross-env ENVFILE=.env.development pnpm react-native bundle --platform android --dev false --entry-file index.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res && cd android && cross-env ENVFILE=.env.development ./gradlew assembleRelease",
     "buildApkRelease": "cross-env ENVFILE=.env.production pnpm react-native bundle --platform android --dev false --entry-file index.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res && cd android && cross-env ENVFILE=.env.production ./gradlew assembleRelease",
     "buildAabRelease": "cd android && cross-env ENVFILE=.env.production ./gradlew bundleProductionRelease",
-    "ota:update": "pnpm ota-update deploy -t 0.1.0",
+    "ota:update": "pnpm ota-update deploy -t 0.2.0",
     "uploadSourcemap": "node ../../scripts/upload-sourcemaps.mjs"
   },
   "dependencies": {

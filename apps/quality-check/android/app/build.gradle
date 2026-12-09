@@ -122,8 +122,8 @@ android {
             shrinkResources true
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             firebaseCrashlytics {
-                mappingFileUploadEnabled = true
-                nativeSymbolUploadEnabled = true
+                mappingFileUploadEnabled = false
+                nativeSymbolUploadEnabled = false
             }
         }
     }
